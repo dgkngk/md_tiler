@@ -12,8 +12,9 @@ export type TerminalPaneProps = {
   theme: Theme;
 };
 
-export const TerminalPane: React.FC<TerminalPaneProps> = ({ theme }) => {
+export const TerminalPane: React.FC<TerminalPaneProps> = ({ paneId, theme }) => {
   const workspacePath = useWorkspaceStore((s) => s.workspacePath);
+  const focus = useWorkspaceStore((s) => s.focus);
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -51,7 +52,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ theme }) => {
     termRef.current = term;
     fitAddonRef.current = fitAddon;
 
-    const decoder = new TextDecoder();
     const cleanups: Array<() => void> = [];
     let destroyed = false;
 
@@ -70,11 +70,14 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ theme }) => {
         ptyRef.current = pty;
 
         const outputDispose = pty.onData((data) => {
-          if (typeof data === 'string') {
-            term.write(data);
-            return;
-          }
-          term.write(decoder.decode(data));
+          // Tauri IPC serializes Vec<u8> as number[] (JSON array of bytes).
+          // Convert to Uint8Array then decode to string for xterm.
+          const bytes = data instanceof Uint8Array
+            ? data
+            : Array.isArray(data)
+              ? new Uint8Array(data as number[])
+              : new TextEncoder().encode(String(data));
+          term.write(new TextDecoder().decode(bytes));
         });
 
         const exitDispose = pty.onExit(({ exitCode }) => {
@@ -126,5 +129,18 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ theme }) => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return <div ref={containerRef} style={{ height: '100%', width: '100%' }} />;
+  const handleMouseDown = () => {
+    // Claim focus in tile tree + focus xterm internal textarea
+    // (ensures keystrokes go to pty, not WM)
+    focus(paneId);
+    setTimeout(() => termRef.current?.focus(), 0);
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      style={{ height: '100%', width: '100%' }}
+      onMouseDownCapture={handleMouseDown}
+    />
+  );
 };
