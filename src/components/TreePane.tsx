@@ -22,14 +22,22 @@ export const TreePane: React.FC<TreePaneProps> = ({ theme }) => {
   const openFilePaths = useWorkspaceStore((s) => s.openFilePaths);
   const openFile = useWorkspaceStore((s) => s.openFile);
   const focus = useWorkspaceStore((s) => s.focus);
+  const startFileDrag = useWorkspaceStore((s) => s.startFileDrag);
+  const clearFileDrag = useWorkspaceStore((s) => s.clearFileDrag);
 
   const [treeData, setTreeData] = useState<TreeNode[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [rootExpanded, setRootExpanded] = useState(true);
+
+  const workspaceName = workspacePath
+    ? workspacePath.split(/[\\/]/).filter(Boolean).pop() ?? workspacePath
+    : 'workspace';
 
   // Load root directory when workspacePath changes
   useEffect(() => {
     if (!workspacePath) {
       setTreeData([]);
+      setRootExpanded(true);
       return;
     }
     let cancelled = false;
@@ -50,6 +58,7 @@ export const TreePane: React.FC<TreePaneProps> = ({ theme }) => {
         setTreeData([]);
       }
     })();
+    setRootExpanded(true);
     return () => { cancelled = true; };
   }, [workspacePath]);
 
@@ -91,9 +100,18 @@ export const TreePane: React.FC<TreePaneProps> = ({ theme }) => {
     }
   }, [expanded]);
 
-  const handleFileClick = useCallback((node: TreeNode) => {
+  const handleFileClick = useCallback((node: TreeNode, forceSplit: boolean = false) => {
     if (node.isDir) return;
-    openFile(node.path);
+    if (forceSplit) {
+      const focusedPaneId = useWorkspaceStore.getState().focusedPaneId;
+      if (focusedPaneId) {
+        openFile(node.path, { splitFromPaneId: focusedPaneId });
+      } else {
+        openFile(node.path);
+      }
+    } else {
+      openFile(node.path);
+    }
     // Focus the editor pane that was just opened/updated
     const focusedPaneId = useWorkspaceStore.getState().focusedPaneId;
     if (focusedPaneId) {
@@ -138,6 +156,7 @@ export const TreePane: React.FC<TreePaneProps> = ({ theme }) => {
     return (
       <div
         key={node.path}
+        draggable
         style={{
           paddingLeft,
           paddingRight: 12,
@@ -152,7 +171,19 @@ export const TreePane: React.FC<TreePaneProps> = ({ theme }) => {
           lineHeight: 1.8,
           userSelect: 'none',
         }}
-        onClick={() => handleFileClick(node)}
+        onClick={(e) => handleFileClick(node, e.metaKey || e.ctrlKey)}
+        onMouseDown={(e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+            handleFileClick(node, true);
+          }
+        }}
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('text/plain', node.path);
+          startFileDrag(node.path);
+        }}
+        onDragEnd={() => clearFileDrag()}
       >
         {node.name}
       </div>
@@ -179,7 +210,26 @@ export const TreePane: React.FC<TreePaneProps> = ({ theme }) => {
       >
         EXPLORER
       </div>
-      {workspacePath && treeData.map((node) => renderNode(node, 0))}
+      {workspacePath && (
+        <>
+          <div
+            style={{
+              padding: '0 12px',
+              cursor: 'pointer',
+              color: theme.sub,
+              fontFamily: "'JetBrains Mono', monospace",
+              fontSize: 11,
+              lineHeight: 1.8,
+              userSelect: 'none',
+            }}
+            onClick={() => setRootExpanded((prev) => !prev)}
+          >
+            <span style={{ marginRight: 4 }}>{rootExpanded ? '▾' : '▸'}</span>
+            {workspaceName}
+          </div>
+          {rootExpanded && treeData.map((node) => renderNode(node, 1))}
+        </>
+      )}
     </div>
   );
 };

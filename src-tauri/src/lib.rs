@@ -49,6 +49,19 @@ fn write_file(path: &str, content: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn default_shell() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("COMSPEC").unwrap_or_else(|_| String::from("powershell.exe"))
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var("SHELL").unwrap_or_else(|_| String::from("/bin/bash"))
+    }
+}
+
+#[tauri::command]
 async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let folder = app.dialog().file().blocking_pick_folder();
@@ -74,7 +87,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![list_dir, read_file, write_file, pick_folder, pick_file])
+        .plugin(tauri_plugin_pty::init())
+        .invoke_handler(tauri::generate_handler![
+            list_dir,
+            read_file,
+            write_file,
+            default_shell,
+            pick_folder,
+            pick_file
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

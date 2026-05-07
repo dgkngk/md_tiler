@@ -1,7 +1,8 @@
 import { create } from 'zustand';
-import { type Node, splitLeaf, closePane, focusNeighbor, swapPanes, resizePane, collectPaneIds, layoutRects } from '../lib/tree';
+import { type Node, type SplitPathPart, splitLeaf, closePane, focusNeighbor, swapPanes, resizePane, collectPaneIds, layoutRects, setSplitRatioByPath } from '../lib/tree';
 import { type ThemeId } from '../lib/themes';
 import { readFile, writeFile, pickFolder, pickFile } from '../lib/tauriFs';
+import { type DropZone } from '../lib/dropZone';
 
 export type PaneKind = 'editor' | 'preview' | 'terminal' | 'tree';
 
@@ -33,6 +34,18 @@ export type HistoryState = {
   showWelcome: boolean;
 };
 
+export type FileDropTarget = {
+  paneId: string;
+  zone: DropZone;
+};
+
+export type OpenFileOptions = {
+  paneId?: string;
+  splitFromPaneId?: string;
+  splitDir?: 'h' | 'v';
+  splitPlace?: 'before' | 'after';
+};
+
 export type Workspace = {
   theme: ThemeId;
   tiled: Node | null;
@@ -46,6 +59,8 @@ export type Workspace = {
   workspacePath: string | null;
   openFilePaths: Record<string, string>;
   nextUntitledNum: number;
+  draggingFilePath: string | null;
+  fileDropTarget: FileDropTarget | null;
   history: HistoryState[];
   historyIndex: number;
 };
@@ -59,21 +74,28 @@ export type WorkspaceActions = {
   swapFocus: (dir: 'left' | 'right' | 'up' | 'down') => void;
   resizeFocus: (dir: 'left' | 'right' | 'up' | 'down', delta: number) => void;
   floatPane: (paneId?: string) => void;
-  tilePane: (paneId?: string) => void;
+  tilePane: (paneId?: string, dropTargetPaneId?: string) => void;
   toggleFloat: (paneId?: string) => void;
+  moveFloatingPane: (paneId: string, x: number, y: number) => void;
+  resizeFloatingPane: (paneId: string, patch: Partial<Omit<FloatingPane, 'paneId'>>) => void;
+  setSplitRatio: (path: SplitPathPart[], ratio: number) => void;
   toggleTree: () => void;
   setTheme: (t: ThemeId) => void;
   cycleTheme: () => void;
   openWorkspace: () => void;
   openSingleFile: () => void;
-  newFile: () => void;
+  newFile: () => Promise<void>;
   save: () => void;
   nextPane: () => void;
   setContent: (paneId: string, content: string) => void;
   setPreviewTarget: (previewPaneId: string, editorPaneId: string) => void;
   setWorkspacePath: (path: string | null) => void;
-  openFile: (path: string, opts?: { paneId?: string }) => void;
+  openFile: (path: string, opts?: OpenFileOptions) => void;
   loadWorkspace: (path: string) => void;
+  startFileDrag: (path: string) => void;
+  clearFileDrag: () => void;
+  setFileDropTarget: (target: FileDropTarget | null) => void;
+  dropFileOnPane: (paneId: string, zone: DropZone) => void;
   undo: () => void;
   redo: () => void;
 };
@@ -98,6 +120,14 @@ function autoDir(tiled: Node | null, focusedPaneId: string | null): 'h' | 'v' {
   if (!tiled || !focusedPaneId) return 'v';
   const rects = layoutRects(tiled, { x: 0, y: 0, w: 10000, h: 10000 });
   const rect = rects.get(focusedPaneId);
+  if (!rect) return 'v';
+  return rect.w >= rect.h ? 'v' : 'h';
+}
+
+function autoDirForPane(tiled: Node | null, paneId: string): 'h' | 'v' {
+  if (!tiled) return 'v';
+  const rects = layoutRects(tiled, { x: 0, y: 0, w: 10000, h: 10000 });
+  const rect = rects.get(paneId);
   if (!rect) return 'v';
   return rect.w >= rect.h ? 'v' : 'h';
 }
@@ -145,6 +175,8 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
   workspacePath: null,
   openFilePaths: {},
   nextUntitledNum: 1,
+  draggingFilePath: null,
+  fileDropTarget: null,
   history: [],
   historyIndex: -1,
 
@@ -329,7 +361,7 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     pushHistory();
   },
 
-  tilePane: (paneId) => {
+  tilePane: (paneId, dropTargetPaneId) => {
     const state = get();
     let { tiled, floating, focusedPaneId } = state;
     const pid = paneId ?? focusedPaneId;
@@ -343,8 +375,12 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     if (tiled === null) {
       tiled = { kind: 'pane', paneId: pid };
     } else {
-      const splitTarget = focusedPaneId || collectPaneIds(tiled)[0];
-      const dir = autoDir(tiled, focusedPaneId);
+      const tiledIds = collectPaneIds(tiled);
+      const splitTarget =
+        dropTargetPaneId
+        || (focusedPaneId && tiledIds.includes(focusedPaneId) ? focusedPaneId : null)
+        || tiledIds[0];
+      const dir = autoDirForPane(tiled, splitTarget);
       tiled = splitLeaf(tiled, splitTarget, dir, pid);
     }
 
@@ -364,6 +400,35 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     } else {
       state.floatPane(pid);
     }
+  },
+
+  moveFloatingPane: (paneId, x, y) => {
+    const state = get();
+    const floating = state.floating.map((f) =>
+      f.paneId === paneId ? { ...f, x, y } : f,
+    );
+    set({ floating });
+  },
+
+  resizeFloatingPane: (paneId, patch) => {
+    const state = get();
+    const floating = state.floating.map((f) =>
+      f.paneId === paneId
+        ? {
+            ...f,
+            ...patch,
+            w: Math.max(220, patch.w ?? f.w),
+            h: Math.max(140, patch.h ?? f.h),
+          }
+        : f,
+    );
+    set({ floating });
+  },
+
+  setSplitRatio: (path, ratio) => {
+    const state = get();
+    if (!state.tiled) return;
+    set({ tiled: setSplitRatioByPath(state.tiled, path, ratio) });
   },
 
   toggleTree: () => {
@@ -409,7 +474,7 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     }
   },
 
-  newFile: () => {
+  newFile: async () => {
     const state = get();
     if (state.showWelcome) {
       set({ showWelcome: false });
@@ -424,10 +489,15 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     const newDirty = { ...state.dirty, [paneId]: false };
     const newOpenFilePaths = { ...state.openFilePaths };
 
-    // If workspace exists, create file on disk
+    // If workspace exists, create file on disk now
     if (state.workspacePath) {
       const filePath = `${state.workspacePath}/${name}`;
-      newOpenFilePaths[paneId] = filePath;
+      try {
+        await writeFile(filePath, '');
+        newOpenFilePaths[paneId] = filePath;
+      } catch (e) {
+        console.error('Failed to create new file:', e);
+      }
     }
 
     let newTiled: Node | null;
@@ -505,13 +575,14 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
   },
 
   openFile: async (path, opts) => {
-    const state = get();
     let content: string;
     try {
       content = await readFile(path);
     } catch (e) {
       content = `Error: could not read file\n${e}`;
     }
+
+    const state = get();
 
     // Check if this file is already open in some pane
     const existingPaneId = Object.entries(state.openFilePaths).find(([, p]) => p === path)?.[0];
@@ -528,44 +599,106 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
 
     // Find or create an editor pane
     let paneId: string;
+    let nextPaneNum = state.nextPaneNum;
+    let newPanes = state.panes;
+    let newTiled = state.tiled;
+    let showWelcome = state.showWelcome;
+
     const focusedPane = state.focusedPaneId ? state.panes[state.focusedPaneId] : null;
 
     if (opts?.paneId) {
       paneId = opts.paneId;
+    } else if (opts?.splitFromPaneId) {
+      paneId = `p${nextPaneNum}`;
+      nextPaneNum += 1;
+
+      const newPane: Pane = { id: paneId, kind: 'editor' };
+      newPanes = { ...newPanes, [paneId]: newPane };
+
+      if (newTiled === null) {
+        newTiled = { kind: 'pane', paneId };
+      } else {
+        const dir = opts.splitDir ?? autoDirForPane(newTiled, opts.splitFromPaneId);
+        const place = opts.splitPlace ?? 'after';
+        newTiled = splitLeaf(newTiled, opts.splitFromPaneId, dir, paneId, 0.5, place);
+      }
+      showWelcome = false;
     } else if (focusedPane?.kind === 'editor') {
       // Reuse focused editor pane
       paneId = state.focusedPaneId!;
     } else {
       // Spawn a new editor pane
-      const nextPaneNum = state.nextPaneNum;
       paneId = `p${nextPaneNum}`;
+      nextPaneNum += 1;
+
       const newPane: Pane = { id: paneId, kind: 'editor' };
-      let newTiled: Node | null;
-      if (state.tiled === null) {
+      newPanes = { ...newPanes, [paneId]: newPane };
+
+      if (newTiled === null) {
         newTiled = { kind: 'pane', paneId };
       } else {
-        const splitTarget = state.focusedPaneId || collectPaneIds(state.tiled)[0];
-        const dir = autoDir(state.tiled, state.focusedPaneId);
-        newTiled = splitLeaf(state.tiled, splitTarget, dir, paneId);
+        const splitTarget = state.focusedPaneId || collectPaneIds(newTiled)[0];
+        const dir = autoDir(newTiled, state.focusedPaneId);
+        newTiled = splitLeaf(newTiled, splitTarget, dir, paneId);
       }
-
-      set({
-        tiled: newTiled,
-        panes: { ...state.panes, [paneId]: newPane },
-        nextPaneNum: nextPaneNum + 1,
-        showWelcome: false,
-      });
+      showWelcome = false;
     }
 
-    // Set content and file path
-    const currentState = get();
     set({
-      contents: { ...currentState.contents, [paneId]: content },
-      dirty: { ...currentState.dirty, [paneId]: false },
-      openFilePaths: { ...currentState.openFilePaths, [paneId]: path },
+      tiled: newTiled,
+      panes: newPanes,
+      nextPaneNum,
+      showWelcome,
+      contents: { ...state.contents, [paneId]: content },
+      dirty: { ...state.dirty, [paneId]: false },
+      openFilePaths: { ...state.openFilePaths, [paneId]: path },
       focusedPaneId: paneId,
     });
     pushHistory();
+  },
+
+  startFileDrag: (path) => {
+    set({ draggingFilePath: path });
+  },
+
+  clearFileDrag: () => {
+    set({ draggingFilePath: null, fileDropTarget: null });
+  },
+
+  setFileDropTarget: (target) => {
+    set({ fileDropTarget: target });
+  },
+
+  dropFileOnPane: (paneId, zone) => {
+    const state = get();
+    const path = state.draggingFilePath;
+    if (!path) return;
+
+    const targetPane = state.panes[paneId];
+    const isCenterDrop = zone === 'center';
+
+    if (isCenterDrop && targetPane?.kind === 'editor') {
+      state.openFile(path, { paneId });
+      set({ draggingFilePath: null, fileDropTarget: null });
+      return;
+    }
+
+    const splitDir =
+      zone === 'left' || zone === 'right'
+        ? 'v'
+        : zone === 'top' || zone === 'bottom'
+          ? 'h'
+          : autoDirForPane(state.tiled, paneId);
+
+    const splitPlace = zone === 'left' || zone === 'top' ? 'before' : 'after';
+
+    state.openFile(path, {
+      splitFromPaneId: paneId,
+      splitDir,
+      splitPlace,
+    });
+
+    set({ draggingFilePath: null, fileDropTarget: null });
   },
 
   loadWorkspace: (path) => {
@@ -580,6 +713,8 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
       dirty: {},
       openFilePaths: {},
       focusedPaneId: null,
+      draggingFilePath: null,
+      fileDropTarget: null,
     });
     // Spawn tree pane
     get().spawn('tree');

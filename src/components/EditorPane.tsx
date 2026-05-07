@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { EditorView } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
+import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
+import { keymap } from '@codemirror/view';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { createThemeExtension } from '../lib/codemirrorTheme';
 import type { Theme } from '../lib/themes';
@@ -47,6 +49,8 @@ export const EditorPane: React.FC<EditorPaneProps> = ({ paneId, theme }) => {
         doc,
         extensions: [
           markdown(),
+          history(),
+          keymap.of([...defaultKeymap, ...historyKeymap]),
           createThemeExtension(theme),
           EditorView.lineWrapping,
           updateListener,

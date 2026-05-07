@@ -1,30 +1,63 @@
 import React from 'react';
-import type { Node, Rect } from '../lib/tree';
+import type { Node as TreeNode, Rect, SplitPathPart } from '../lib/tree';
 import type { Theme } from '../lib/themes';
 import { Pane } from './Pane';
 import { PlaceholderPane } from './PlaceholderPane';
 import { EditorPane } from './EditorPane';
 import { PreviewPane } from './PreviewPane';
 import { TreePane } from './TreePane';
+import { TerminalPane } from './TerminalPane';
 import { useWorkspaceStore } from '../store/workspaceStore';
+import { detectDropZone } from '../lib/dropZone';
 
 export type TileTreeProps = {
-  node: Node;
+  node: TreeNode;
   rect: Rect;
   theme: Theme;
+  path?: SplitPathPart[];
 };
 
 const GUTTER_SIZE = 4;
 
-export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme }) => {
+export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme, path = [] }) => {
   const panes = useWorkspaceStore((s) => s.panes);
   const focusedPaneId = useWorkspaceStore((s) => s.focusedPaneId);
   const dirty = useWorkspaceStore((s) => s.dirty);
   const focus = useWorkspaceStore((s) => s.focus);
+  const draggingFilePath = useWorkspaceStore((s) => s.draggingFilePath);
+  const fileDropTarget = useWorkspaceStore((s) => s.fileDropTarget);
+  const setFileDropTarget = useWorkspaceStore((s) => s.setFileDropTarget);
+  const dropFileOnPane = useWorkspaceStore((s) => s.dropFileOnPane);
+  const setSplitRatio = useWorkspaceStore((s) => s.setSplitRatio);
 
   if (node.kind === 'pane') {
     const pane = panes[node.paneId];
     const isFocused = focusedPaneId === node.paneId;
+    const showDropZones = !!draggingFilePath && fileDropTarget?.paneId === node.paneId;
+
+    const handleDragOver: React.DragEventHandler<HTMLDivElement> = (e) => {
+      if (!draggingFilePath) return;
+      e.preventDefault();
+      const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+      if (fileDropTarget?.paneId !== node.paneId || fileDropTarget.zone !== zone) {
+        setFileDropTarget({ paneId: node.paneId, zone });
+      }
+    };
+
+    const handleDragLeave: React.DragEventHandler<HTMLDivElement> = (e) => {
+      if (fileDropTarget?.paneId !== node.paneId) return;
+      const next = e.relatedTarget as Node | null;
+      if (next && e.currentTarget.contains(next)) return;
+      setFileDropTarget(null);
+    };
+
+    const handleDrop: React.DragEventHandler<HTMLDivElement> = (e) => {
+      if (!draggingFilePath) return;
+      e.preventDefault();
+      const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+      dropFileOnPane(node.paneId, zone);
+    };
+
     return (
       <Pane
         paneId={node.paneId}
@@ -35,6 +68,11 @@ export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme }) => {
         dot={pane?.kind === 'editor' && !!dirty[node.paneId]}
         badge={pane?.kind}
         onMouseDown={() => focus(node.paneId)}
+        showDropZones={showDropZones}
+        activeDropZone={showDropZones ? fileDropTarget?.zone ?? null : null}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
       >
         {pane ? (
           pane.kind === 'editor' ? (
@@ -43,6 +81,8 @@ export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme }) => {
             <PreviewPane paneId={node.paneId} theme={theme} />
           ) : pane.kind === 'tree' ? (
             <TreePane paneId={node.paneId} theme={theme} />
+          ) : pane.kind === 'terminal' ? (
+            <TerminalPane paneId={node.paneId} theme={theme} />
           ) : (
             <PlaceholderPane kind={pane.kind} theme={theme} />
           )
@@ -84,8 +124,30 @@ export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme }) => {
 
   return (
     <>
-      <TileTree node={node.a} rect={aRect} theme={theme} />
-      <div style={gutterStyle}>
+      <TileTree node={node.a} rect={aRect} theme={theme} path={[...path, 'a']} />
+      <div
+        style={gutterStyle}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          const startPos = node.dir === 'v' ? e.clientX : e.clientY;
+          const startRatio = node.ratio;
+          const span = node.dir === 'v' ? rect.w : rect.h;
+          if (span <= 0) return;
+
+          const onMove = (evt: MouseEvent) => {
+            const pos = node.dir === 'v' ? evt.clientX : evt.clientY;
+            const delta = (pos - startPos) / span;
+            setSplitRatio(path, startRatio + delta);
+          };
+          const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+          };
+
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        }}
+      >
         <div
           style={{
             position: 'absolute',
@@ -100,7 +162,7 @@ export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme }) => {
           }}
         />
       </div>
-      <TileTree node={node.b} rect={bRect} theme={theme} />
+      <TileTree node={node.b} rect={bRect} theme={theme} path={[...path, 'b']} />
     </>
   );
 };

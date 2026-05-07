@@ -3,6 +3,7 @@ export type Node =
   | { kind: 'split'; dir: 'h' | 'v'; ratio: number; a: Node; b: Node };
 
 export type Rect = { x: number; y: number; w: number; h: number };
+export type SplitPathPart = 'a' | 'b';
 
 /** DFS compute pane rects from tree + container rect */
 export function layoutRects(node: Node, rect: Rect): Map<string, Rect> {
@@ -46,23 +47,26 @@ export function splitLeaf(
   dir: 'h' | 'v',
   newPaneId: string,
   ratio: number = 0.5,
+  place: 'before' | 'after' = 'after',
 ): Node {
   if (tree.kind === 'pane') {
     if (tree.paneId === paneId) {
+      const oldPane: Node = { kind: 'pane', paneId };
+      const newPane: Node = { kind: 'pane', paneId: newPaneId };
       return {
         kind: 'split',
         dir,
         ratio,
-        a: { kind: 'pane', paneId },
-        b: { kind: 'pane', paneId: newPaneId },
+        a: place === 'before' ? newPane : oldPane,
+        b: place === 'before' ? oldPane : newPane,
       };
     }
     return tree;
   }
   return {
     ...tree,
-    a: splitLeaf(tree.a, paneId, dir, newPaneId, ratio),
-    b: splitLeaf(tree.b, paneId, dir, newPaneId, ratio),
+    a: splitLeaf(tree.a, paneId, dir, newPaneId, ratio, place),
+    b: splitLeaf(tree.b, paneId, dir, newPaneId, ratio, place),
   };
 }
 
@@ -204,6 +208,11 @@ function rebuildAt(tree: Node, path: string[], newRatio: number): Node {
     }
   }
   return tree;
+}
+
+export function setSplitRatioByPath(tree: Node, path: SplitPathPart[], ratio: number): Node {
+  const nextRatio = Math.max(0.05, Math.min(0.95, ratio));
+  return rebuildAt(tree, path, nextRatio);
 }
 
 /** Collect all pane IDs in DFS order */

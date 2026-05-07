@@ -9,6 +9,9 @@ import { PlaceholderPane } from './components/PlaceholderPane';
 import { EditorPane } from './components/EditorPane';
 import { PreviewPane } from './components/PreviewPane';
 import { TreePane } from './components/TreePane';
+import { TerminalPane } from './components/TerminalPane';
+import { detectDropZone } from './lib/dropZone';
+import { layoutRects } from './lib/tree';
 import './App.css';
 
 function App() {
@@ -19,13 +22,16 @@ function App() {
   const dirty = useWorkspaceStore((s) => s.dirty);
   const focusedPaneId = useWorkspaceStore((s) => s.focusedPaneId);
   const showWelcome = useWorkspaceStore((s) => s.showWelcome);
+  const draggingFilePath = useWorkspaceStore((s) => s.draggingFilePath);
+  const fileDropTarget = useWorkspaceStore((s) => s.fileDropTarget);
 
   const spawn = useWorkspaceStore((s) => s.spawn);
   const close = useWorkspaceStore((s) => s.close);
   const moveFocus = useWorkspaceStore((s) => s.moveFocus);
   const swapFocus = useWorkspaceStore((s) => s.swapFocus);
   const resizeFocus = useWorkspaceStore((s) => s.resizeFocus);
-  const toggleFloat = useWorkspaceStore((s) => s.toggleFloat);
+  const floatPane = useWorkspaceStore((s) => s.floatPane);
+  const tilePane = useWorkspaceStore((s) => s.tilePane);
   const toggleTree = useWorkspaceStore((s) => s.toggleTree);
   const cycleTheme = useWorkspaceStore((s) => s.cycleTheme);
   const openWorkspace = useWorkspaceStore((s) => s.openWorkspace);
@@ -34,8 +40,10 @@ function App() {
   const save = useWorkspaceStore((s) => s.save);
   const focus = useWorkspaceStore((s) => s.focus);
   const nextPane = useWorkspaceStore((s) => s.nextPane);
-  const undo = useWorkspaceStore((s) => s.undo);
-  const redo = useWorkspaceStore((s) => s.redo);
+  const setFileDropTarget = useWorkspaceStore((s) => s.setFileDropTarget);
+  const dropFileOnPane = useWorkspaceStore((s) => s.dropFileOnPane);
+  const moveFloatingPane = useWorkspaceStore((s) => s.moveFloatingPane);
+  const resizeFloatingPane = useWorkspaceStore((s) => s.resizeFloatingPane);
 
   const [windowSize, setWindowSize] = useState({
     w: window.innerWidth,
@@ -43,6 +51,111 @@ function App() {
   });
 
   const forceSplitDirRef = useRef<'h' | 'v' | null>(null);
+  const floatDragRef = useRef<
+    | {
+        mode: 'move' | 'resize';
+        paneId: string;
+        edge?: 'left' | 'right' | 'top' | 'bottom';
+        startX: number;
+        startY: number;
+        startRect: { x: number; y: number; w: number; h: number };
+      }
+    | null
+  >(null);
+
+  const findNearestTilePane = useCallback((paneId: string) => {
+    if (!tiled) return undefined;
+    const fp = floating.find((f) => f.paneId === paneId);
+    if (!fp) return undefined;
+
+    const statusBarHeight = 22;
+    const rects = layoutRects(tiled, {
+      x: 0,
+      y: 0,
+      w: windowSize.w,
+      h: windowSize.h - statusBarHeight,
+    });
+
+    const cx = fp.x + fp.w / 2;
+    const cy = fp.y + fp.h / 2;
+
+    let bestContained: string | undefined;
+    let bestContainedDist = Infinity;
+    let bestNearest: string | undefined;
+    let bestNearestDist = Infinity;
+
+    for (const [id, r] of rects) {
+      const contains = cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h;
+      if (contains) {
+        const rcx = r.x + r.w / 2;
+        const rcy = r.y + r.h / 2;
+        const dist = Math.hypot(rcx - cx, rcy - cy);
+        if (dist < bestContainedDist) {
+          bestContainedDist = dist;
+          bestContained = id;
+        }
+      }
+
+      const rcx = r.x + r.w / 2;
+      const rcy = r.y + r.h / 2;
+      const dist = Math.hypot(rcx - cx, rcy - cy);
+      if (!bestNearest || dist < bestNearestDist) {
+        bestNearestDist = dist;
+        bestNearest = id;
+      }
+    }
+
+    return bestContained ?? bestNearest;
+  }, [tiled, floating, windowSize.w, windowSize.h]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const drag = floatDragRef.current;
+      if (!drag) return;
+
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+
+      if (drag.mode === 'move') {
+        moveFloatingPane(drag.paneId, drag.startRect.x + dx, drag.startRect.y + dy);
+        return;
+      }
+
+      if (drag.mode === 'resize') {
+        let { x, y, w, h } = drag.startRect;
+        const minW = 220;
+        const minH = 140;
+        if (drag.edge === 'left') {
+          const maxX = drag.startRect.x + drag.startRect.w - minW;
+          x = Math.min(drag.startRect.x + dx, maxX);
+          w = drag.startRect.w - (x - drag.startRect.x);
+        }
+        if (drag.edge === 'right') {
+          w = Math.max(minW, drag.startRect.w + dx);
+        }
+        if (drag.edge === 'top') {
+          const maxY = drag.startRect.y + drag.startRect.h - minH;
+          y = Math.min(drag.startRect.y + dy, maxY);
+          h = drag.startRect.h - (y - drag.startRect.y);
+        }
+        if (drag.edge === 'bottom') {
+          h = Math.max(minH, drag.startRect.h + dy);
+        }
+        resizeFloatingPane(drag.paneId, { x, y, w, h });
+      }
+    };
+
+    const onUp = () => {
+      floatDragRef.current = null;
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [moveFloatingPane, resizeFloatingPane]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -74,6 +187,9 @@ function App() {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
+        if (focusedPaneId && floating.some((f) => f.paneId === focusedPaneId)) {
+          tilePane(focusedPaneId, findNearestTilePane(focusedPaneId));
+        }
         return;
       }
 
@@ -108,11 +224,6 @@ function App() {
             e.preventDefault();
             e.stopImmediatePropagation();
             swapFocus('right');
-            return;
-          case 'z': // redo (Super+Shift+Z)
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            redo();
             return;
         }
         return;
@@ -206,7 +317,12 @@ function App() {
         case ' ': // toggle floating
           e.preventDefault();
           e.stopImmediatePropagation();
-          toggleFloat();
+          if (!focusedPaneId) return;
+          if (floating.some((f) => f.paneId === focusedPaneId)) {
+            tilePane(focusedPaneId, findNearestTilePane(focusedPaneId));
+          } else {
+            floatPane(focusedPaneId);
+          }
           return;
         case 'f': // maximize (no-op)
           e.preventDefault();
@@ -237,19 +353,9 @@ function App() {
           e.stopImmediatePropagation();
           nextPane();
           return;
-        case 'z': // undo
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          undo();
-          return;
-        case 'y': // redo (alternative)
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          redo();
-          return;
       }
     },
-    [spawn, close, moveFocus, swapFocus, resizeFocus, toggleFloat, toggleTree, cycleTheme, openWorkspace, openSingleFile, newFile, save, focusedPaneId, nextPane, undo, redo],
+    [spawn, close, moveFocus, swapFocus, resizeFocus, floatPane, tilePane, findNearestTilePane, toggleTree, cycleTheme, openWorkspace, openSingleFile, newFile, save, focusedPaneId, floating, nextPane],
   );
 
   useEffect(() => {
@@ -279,6 +385,7 @@ function App() {
       {floating.map((fp) => {
         const pane = panes[fp.paneId];
         const isFocused = focusedPaneId === fp.paneId;
+        const showDropZones = !!draggingFilePath && fileDropTarget?.paneId === fp.paneId;
         return (
           <Pane
             key={fp.paneId}
@@ -290,6 +397,54 @@ function App() {
             dot={pane?.kind === 'editor' && !!dirty[fp.paneId]}
             badge={pane?.kind}
             onMouseDown={() => focus(fp.paneId)}
+            floating
+            onFooterMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              focus(fp.paneId);
+              floatDragRef.current = {
+                mode: 'move',
+                paneId: fp.paneId,
+                startX: e.clientX,
+                startY: e.clientY,
+                startRect: { x: fp.x, y: fp.y, w: fp.w, h: fp.h },
+              };
+            }}
+            onResizeMouseDown={(edge, e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              focus(fp.paneId);
+              floatDragRef.current = {
+                mode: 'resize',
+                paneId: fp.paneId,
+                edge,
+                startX: e.clientX,
+                startY: e.clientY,
+                startRect: { x: fp.x, y: fp.y, w: fp.w, h: fp.h },
+              };
+            }}
+            showDropZones={showDropZones}
+            activeDropZone={showDropZones ? fileDropTarget?.zone ?? null : null}
+            onDragOver={(e) => {
+              if (!draggingFilePath) return;
+              e.preventDefault();
+              const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+              if (fileDropTarget?.paneId !== fp.paneId || fileDropTarget.zone !== zone) {
+                setFileDropTarget({ paneId: fp.paneId, zone });
+              }
+            }}
+            onDragLeave={(e) => {
+              if (fileDropTarget?.paneId !== fp.paneId) return;
+              const next = e.relatedTarget as Node | null;
+              if (next && e.currentTarget.contains(next)) return;
+              setFileDropTarget(null);
+            }}
+            onDrop={(e) => {
+              if (!draggingFilePath) return;
+              e.preventDefault();
+              const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+              dropFileOnPane(fp.paneId, zone);
+            }}
           >
             {pane ? (
               pane.kind === 'editor' ? (
@@ -298,6 +453,8 @@ function App() {
                 <PreviewPane paneId={fp.paneId} theme={theme} />
               ) : pane.kind === 'tree' ? (
                 <TreePane paneId={fp.paneId} theme={theme} />
+              ) : pane.kind === 'terminal' ? (
+                <TerminalPane paneId={fp.paneId} theme={theme} />
               ) : (
                 <PlaceholderPane kind={pane.kind} theme={theme} />
               )

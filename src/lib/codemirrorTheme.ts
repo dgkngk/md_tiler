@@ -5,6 +5,7 @@ import type { Theme } from './themes';
 export function createThemeExtension(theme: Theme): Extension {
   return EditorView.theme({
     '&': {
+      height: '100%',
       backgroundColor: theme.bg,
       color: theme.fg,
     },
@@ -27,9 +28,6 @@ export function createThemeExtension(theme: Theme): Extension {
     },
     '.cm-lineNumbers': {
       color: theme.muted,
-    },
-    '.cm-editor': {
-      height: '100%',
     },
     '.cm-scroller': {
       overflow: 'auto',

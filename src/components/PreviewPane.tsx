@@ -64,7 +64,8 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ paneId, theme }) => {
     .${scopeClass} p {
       margin: 0 0 10px;
     }
-    .${scopeClass} ul {
+    .${scopeClass} ul,
+    .${scopeClass} ol {
       padding-left: 18px;
       margin: 0 0 10px;
     }
