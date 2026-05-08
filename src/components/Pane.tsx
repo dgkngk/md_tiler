@@ -21,6 +21,13 @@ export type PaneProps = {
   floating?: boolean;
   onFooterMouseDown?: (e: React.MouseEvent<HTMLDivElement>) => void;
   onResizeMouseDown?: (edge: 'left' | 'right' | 'top' | 'bottom', e: React.MouseEvent<HTMLDivElement>) => void;
+  dragging?: boolean;
+  onPaneDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onPaneDragOver?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onPaneDragLeave?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onPaneDrop?: (e: React.DragEvent<HTMLDivElement>) => void;
+  showPaneDropZones?: boolean;
+  activePaneDropZone?: DropZone | null;
 };
 
 export const Pane: React.FC<PaneProps> = ({
@@ -40,6 +47,13 @@ export const Pane: React.FC<PaneProps> = ({
   floating,
   onFooterMouseDown,
   onResizeMouseDown,
+  dragging,
+  onPaneDragStart,
+  onPaneDragOver,
+  onPaneDragLeave,
+  onPaneDrop,
+  showPaneDropZones,
+  activePaneDropZone,
 }) => {
   const borderColor = focused ? theme.glow : theme.line;
   const borderWidth = focused ? 2 : 1.5;
@@ -50,9 +64,9 @@ export const Pane: React.FC<PaneProps> = ({
   return (
     <div
       onMouseDown={onMouseDown}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      onDragOver={(e) => { onPaneDragOver?.(e); onDragOver?.(e); }}
+      onDragLeave={(e) => { onPaneDragLeave?.(e); onDragLeave?.(e); }}
+      onDrop={(e) => { onPaneDrop?.(e); onDrop?.(e); }}
       style={{
         position: 'absolute',
         left: rect.x,
@@ -70,31 +84,18 @@ export const Pane: React.FC<PaneProps> = ({
     >
       <div style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
         {children}
-        {showDropZones && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              pointerEvents: 'none',
-              zIndex: 30,
-            }}
-          >
-            <DropHint theme={theme} active={activeDropZone === 'top'} style={{ top: 0, left: 0, right: 0, height: '32%' }} />
-            <DropHint theme={theme} active={activeDropZone === 'right'} style={{ top: 0, right: 0, bottom: 0, width: '32%' }} />
-            <DropHint theme={theme} active={activeDropZone === 'bottom'} style={{ left: 0, right: 0, bottom: 0, height: '32%' }} />
-            <DropHint theme={theme} active={activeDropZone === 'left'} style={{ top: 0, left: 0, bottom: 0, width: '32%' }} />
-            <DropHint
-              theme={theme}
-              active={activeDropZone === 'center'}
-              style={{
-                top: '34%',
-                left: '34%',
-                width: '32%',
-                height: '32%',
-              }}
-            />
-          </div>
-        )}
+        {(showDropZones || showPaneDropZones) && (() => {
+          const activeZone = showPaneDropZones ? activePaneDropZone : activeDropZone;
+          return (
+            <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 30 }}>
+              <DropHint theme={theme} active={activeZone === 'top'} style={{ top: 0, left: 0, right: 0, height: '32%' }} />
+              <DropHint theme={theme} active={activeZone === 'right'} style={{ top: 0, right: 0, bottom: 0, width: '32%' }} />
+              <DropHint theme={theme} active={activeZone === 'bottom'} style={{ left: 0, right: 0, bottom: 0, height: '32%' }} />
+              <DropHint theme={theme} active={activeZone === 'left'} style={{ top: 0, left: 0, bottom: 0, width: '32%' }} />
+              <DropHint theme={theme} active={activeZone === 'center'} style={{ top: '34%', left: '34%', width: '32%', height: '32%' }} />
+            </div>
+          );
+        })()}
         {floating && onResizeMouseDown && (
           <>
             <ResizeHandle edge="left" onMouseDown={(e) => onResizeMouseDown('left', e)} />
@@ -107,6 +108,8 @@ export const Pane: React.FC<PaneProps> = ({
       {focused ? (
         <div
           onMouseDown={onFooterMouseDown}
+          draggable={!!onPaneDragStart}
+          onDragStart={onPaneDragStart}
           style={{
             height: 22,
             display: 'flex',
@@ -118,7 +121,8 @@ export const Pane: React.FC<PaneProps> = ({
             color: theme.fg,
             background: theme.glowSoft,
             borderTop: `1px solid ${theme.line}`,
-            cursor: floating ? 'move' : 'default',
+            cursor: floating ? 'move' : 'grab',
+            opacity: dragging ? 0.5 : 1,
           }}
         >
           {dot && (
@@ -132,6 +136,8 @@ export const Pane: React.FC<PaneProps> = ({
       ) : (
         <div
           onMouseDown={onFooterMouseDown}
+          draggable={!!onPaneDragStart}
+          onDragStart={onPaneDragStart}
           style={{
             position: 'absolute',
             bottom: 4,

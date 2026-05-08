@@ -29,6 +29,12 @@ function App() {
   const fonts = useWorkspaceStore((s) => s.fonts);
   const draggingFilePath = useWorkspaceStore((s) => s.draggingFilePath);
   const fileDropTarget = useWorkspaceStore((s) => s.fileDropTarget);
+  const draggingPaneId = useWorkspaceStore((s) => s.draggingPaneId);
+  const paneDropTarget = useWorkspaceStore((s) => s.paneDropTarget);
+  const startPaneDrag = useWorkspaceStore((s) => s.startPaneDrag);
+  const clearPaneDrag = useWorkspaceStore((s) => s.clearPaneDrag);
+  const setPaneDropTarget = useWorkspaceStore((s) => s.setPaneDropTarget);
+  const dropPaneOnPane = useWorkspaceStore((s) => s.dropPaneOnPane);
 
   const spawn = useWorkspaceStore((s) => s.spawn);
   const close = useWorkspaceStore((s) => s.close);
@@ -416,6 +422,14 @@ function App() {
     loadPreferences();
   }, [loadPreferences]);
 
+  useEffect(() => {
+    const onDragEnd = () => {
+      clearPaneDrag();
+    };
+    window.addEventListener('dragend', onDragEnd);
+    return () => window.removeEventListener('dragend', onDragEnd);
+  }, [clearPaneDrag]);
+
   if (showWelcome) {
     return <WelcomePane theme={theme} onOpenFolder={openWorkspace} onNewFile={newFile} />;
   }
@@ -501,6 +515,35 @@ function App() {
               const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
               dropFileOnPane(fp.paneId, zone);
             }}
+            dragging={draggingPaneId === fp.paneId}
+            onPaneDragStart={(e) => {
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', fp.paneId);
+              startPaneDrag(fp.paneId);
+            }}
+            onPaneDragOver={(e) => {
+              if (!draggingPaneId || draggingPaneId === fp.paneId) return;
+              e.preventDefault();
+              const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+              if (paneDropTarget?.paneId !== fp.paneId || paneDropTarget.zone !== zone) {
+                setPaneDropTarget({ paneId: fp.paneId, zone });
+              }
+            }}
+            onPaneDragLeave={(e) => {
+              if (!draggingPaneId) return;
+              if (paneDropTarget?.paneId !== fp.paneId) return;
+              const next = e.relatedTarget as Node | null;
+              if (next && e.currentTarget.contains(next)) return;
+              setPaneDropTarget(null);
+            }}
+            onPaneDrop={(e) => {
+              if (!draggingPaneId) return;
+              e.preventDefault();
+              const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+              dropPaneOnPane(fp.paneId, zone);
+            }}
+            showPaneDropZones={!!draggingPaneId && paneDropTarget?.paneId === fp.paneId && draggingPaneId !== fp.paneId}
+            activePaneDropZone={!!draggingPaneId && paneDropTarget?.paneId === fp.paneId ? paneDropTarget?.zone ?? null : null}
           >
             {pane ? (
               pane.kind === 'editor' ? (

@@ -29,6 +29,11 @@ export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme, path = []
   const setFileDropTarget = useWorkspaceStore((s) => s.setFileDropTarget);
   const dropFileOnPane = useWorkspaceStore((s) => s.dropFileOnPane);
   const setSplitRatio = useWorkspaceStore((s) => s.setSplitRatio);
+  const draggingPaneId = useWorkspaceStore((s) => s.draggingPaneId);
+  const paneDropTarget = useWorkspaceStore((s) => s.paneDropTarget);
+  const startPaneDrag = useWorkspaceStore((s) => s.startPaneDrag);
+  const setPaneDropTarget = useWorkspaceStore((s) => s.setPaneDropTarget);
+  const dropPaneOnPane = useWorkspaceStore((s) => s.dropPaneOnPane);
 
   if (node.kind === 'pane') {
     const pane = panes[node.paneId];
@@ -58,6 +63,32 @@ export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme, path = []
       dropFileOnPane(node.paneId, zone);
     };
 
+    const showPaneDropZones = !!draggingPaneId && paneDropTarget?.paneId === node.paneId && draggingPaneId !== node.paneId;
+
+    const handlePaneDragOver: React.DragEventHandler<HTMLDivElement> = (e) => {
+      if (!draggingPaneId || draggingPaneId === node.paneId) return;
+      e.preventDefault();
+      const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+      if (paneDropTarget?.paneId !== node.paneId || paneDropTarget.zone !== zone) {
+        setPaneDropTarget({ paneId: node.paneId, zone });
+      }
+    };
+
+    const handlePaneDragLeave: React.DragEventHandler<HTMLDivElement> = (e) => {
+      if (!draggingPaneId) return;
+      if (paneDropTarget?.paneId !== node.paneId) return;
+      const next = e.relatedTarget as Node | null;
+      if (next && e.currentTarget.contains(next)) return;
+      setPaneDropTarget(null);
+    };
+
+    const handlePaneDrop: React.DragEventHandler<HTMLDivElement> = (e) => {
+      if (!draggingPaneId) return;
+      e.preventDefault();
+      const zone = detectDropZone(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+      dropPaneOnPane(node.paneId, zone);
+    };
+
     return (
       <Pane
         paneId={node.paneId}
@@ -73,6 +104,17 @@ export const TileTree: React.FC<TileTreeProps> = ({ node, rect, theme, path = []
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
+        dragging={draggingPaneId === node.paneId}
+        onPaneDragStart={(e) => {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', node.paneId);
+          startPaneDrag(node.paneId);
+        }}
+        onPaneDragOver={handlePaneDragOver}
+        onPaneDragLeave={handlePaneDragLeave}
+        onPaneDrop={handlePaneDrop}
+        showPaneDropZones={showPaneDropZones}
+        activePaneDropZone={showPaneDropZones ? paneDropTarget?.zone ?? null : null}
       >
         {pane ? (
           pane.kind === 'editor' ? (
