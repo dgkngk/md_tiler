@@ -205,6 +205,12 @@ function App() {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
+        // Clear pane drag state
+        const state = useWorkspaceStore.getState();
+        if (state.draggingPaneId) {
+          state.clearPaneDrag();
+        }
+        // Tile floating pane on Escape
         if (focusedPaneId && floating.some((f) => f.paneId === focusedPaneId)) {
           tilePane(focusedPaneId, findNearestTilePane(focusedPaneId));
         }
