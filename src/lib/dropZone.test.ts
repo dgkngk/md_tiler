@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectDropZone, type DropZone } from './dropZone';
+import { detectDropZone } from './dropZone';
 
 const rect = (x: number, y: number, w: number, h: number): DOMRect =>
   ({ x, y, width: w, height: h, left: x, top: y, right: x + w, bottom: y + h }) as DOMRect;

@@ -1,6 +1,6 @@
-use yrs::{Doc, GetString, Text, Transact, Update};
-use yrs::updates::decoder::Decode;
 use std::collections::HashMap;
+use yrs::updates::decoder::Decode;
+use yrs::{Doc, GetString, Text, Transact, Update};
 
 pub struct CrdtManager {
     docs: HashMap<String, Doc>,
@@ -31,6 +31,7 @@ impl CrdtManager {
         Some(text.get_string(&txn))
     }
 
+    #[allow(dead_code)]
     pub fn apply_update(&mut self, path: &str, update: &[u8]) -> Result<(), String> {
         let doc = self.docs.get(path).ok_or("Document not found")?;
         let mut txn = doc.transact_mut();

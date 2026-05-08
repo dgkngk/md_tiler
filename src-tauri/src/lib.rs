@@ -1,11 +1,11 @@
-use serde::Serialize;
 use font_kit::source::SystemSource;
+use serde::Serialize;
 use std::sync::Mutex;
-use tauri::Emitter;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+use tauri::Emitter;
 
-mod watcher;
 mod crdt;
+mod watcher;
 
 use crdt::CrdtManager;
 
@@ -40,7 +40,11 @@ fn list_dir(path: &str) -> Result<Vec<DirEntry>, String> {
         .collect();
     entries.sort_by(|a, b| {
         if a.is_dir != b.is_dir {
-            if a.is_dir { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }
+            if a.is_dir {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            }
         } else {
             a.name.to_lowercase().cmp(&b.name.to_lowercase())
         }
@@ -84,7 +88,7 @@ fn list_fonts() -> Result<Vec<FontEntry>, String> {
         .into_iter()
         .map(|name| FontEntry { family: name })
         .collect();
-    fonts.sort_by(|a, b| a.family.to_lowercase().cmp(&b.family.to_lowercase()));
+    fonts.sort_by_key(|a| a.family.to_lowercase());
     fonts.dedup_by(|a, b| a.family == b.family);
     Ok(fonts)
 }
@@ -123,7 +127,11 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
 #[tauri::command]
 async fn pick_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let file = app.dialog().file().add_filter("Markdown", &["md"]).blocking_pick_file();
+    let file = app
+        .dialog()
+        .file()
+        .add_filter("Markdown", &["md"])
+        .blocking_pick_file();
     match file {
         Some(path) => Ok(Some(path.to_string())),
         None => Ok(None),
@@ -131,16 +139,24 @@ async fn pick_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn crdt_load_file(state: tauri::State<'_, Mutex<CrdtManager>>, path: String, content: String) -> Result<Vec<u8>, String> {
+fn crdt_load_file(
+    state: tauri::State<'_, Mutex<CrdtManager>>,
+    path: String,
+    content: String,
+) -> Result<Vec<u8>, String> {
     let mut mgr = state.lock().map_err(|e| e.to_string())?;
     mgr.load_file(&path, &content);
     Ok(vec![])
 }
 
 #[tauri::command]
-fn crdt_get_content(state: tauri::State<'_, Mutex<CrdtManager>>, path: String) -> Result<String, String> {
+fn crdt_get_content(
+    state: tauri::State<'_, Mutex<CrdtManager>>,
+    path: String,
+) -> Result<String, String> {
     let mgr = state.lock().map_err(|e| e.to_string())?;
-    mgr.get_content(&path).ok_or_else(|| "Document not found".to_string())
+    mgr.get_content(&path)
+        .ok_or_else(|| "Document not found".to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -191,18 +207,32 @@ pub fn run() {
 
             Ok(())
         })
-        .on_menu_event(|app, event| {
-            match event.id().as_ref() {
-                "open-workspace" => { let _ = app.emit("menu-action", "open-workspace"); }
-                "open-file" => { let _ = app.emit("menu-action", "open-file"); }
-                "new-file" => { let _ = app.emit("menu-action", "new-file"); }
-                "save" => { let _ = app.emit("menu-action", "save"); }
-                "find" => { let _ = app.emit("menu-action", "find"); }
-                "toggle-tree" => { let _ = app.emit("menu-action", "toggle-tree"); }
-                "toggle-settings" => { let _ = app.emit("menu-action", "toggle-settings"); }
-                "cycle-theme" => { let _ = app.emit("menu-action", "cycle-theme"); }
-                _ => {}
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open-workspace" => {
+                let _ = app.emit("menu-action", "open-workspace");
             }
+            "open-file" => {
+                let _ = app.emit("menu-action", "open-file");
+            }
+            "new-file" => {
+                let _ = app.emit("menu-action", "new-file");
+            }
+            "save" => {
+                let _ = app.emit("menu-action", "save");
+            }
+            "find" => {
+                let _ = app.emit("menu-action", "find");
+            }
+            "toggle-tree" => {
+                let _ = app.emit("menu-action", "toggle-tree");
+            }
+            "toggle-settings" => {
+                let _ = app.emit("menu-action", "toggle-settings");
+            }
+            "cycle-theme" => {
+                let _ = app.emit("menu-action", "cycle-theme");
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             list_dir,
