@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "theme": "paper",
+  "fonts": {
+    "ui": "Inter",
+    "editor": "JetBrains Mono",
+    "preview": "Inter",
+    "terminal": "JetBrains Mono"
+  },
+  "tiled": {
+    "kind": "pane",
+    "paneId": "p1"
+  },
+  "floating": [],
+  "panes": {
+    "p1": {
+      "id": "p1",
+      "kind": "tree"
+    }
+  },
+  "openFilePaths": {},
+  "focusedPaneId": "p1"
+}
