@@ -183,7 +183,7 @@ export function resizePane(
       const effectiveSign = inverted ? -sign : sign;
       const newRatio = Math.max(0.05, Math.min(0.95, node.ratio + effectiveSign * delta));
       // Rebuild tree with new ratio at this level
-      return rebuildAt(tree, path.slice(0, i + 1), newRatio);
+      return rebuildAt(tree, path.slice(0, i), newRatio);
     }
     node = key === 'a' ? node.a : node.b;
   }
