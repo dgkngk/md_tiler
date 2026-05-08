@@ -33,6 +33,7 @@ pub async fn watch_file(app: AppHandle, path: String) -> Result<(), String> {
     let app_clone = app.clone();
     let path_clone = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _debouncer = debouncer;
         while let Ok(changed_path) = rx.recv() {
             // Load new content into CRDT manager
             let mgr = app_clone.state::<Mutex<CrdtManager>>();
