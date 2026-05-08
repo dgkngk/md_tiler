@@ -78,6 +78,8 @@ export type Workspace = {
   nextUntitledNum: number;
   draggingFilePath: string | null;
   fileDropTarget: FileDropTarget | null;
+  draggingPaneId: string | null;
+  paneDropTarget: { paneId: string; zone: DropZone } | null;
   fonts: FontSettings;
   activeWorkspaceIndex: number;
   workspaces: WorkspaceState[];
@@ -115,6 +117,10 @@ export type WorkspaceActions = {
   clearFileDrag: () => void;
   setFileDropTarget: (target: FileDropTarget | null) => void;
   dropFileOnPane: (paneId: string, zone: DropZone) => void;
+  startPaneDrag: (paneId: string) => void;
+  clearPaneDrag: () => void;
+  setPaneDropTarget: (target: { paneId: string; zone: DropZone } | null) => void;
+  dropPaneOnPane: (targetPaneId: string, zone: DropZone) => void;
   setFont: (key: keyof FontSettings, family: string) => void;
   toggleSettings: () => void;
   undo: () => void;
@@ -373,6 +379,8 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
   nextUntitledNum: 1,
   draggingFilePath: null,
   fileDropTarget: null,
+  draggingPaneId: null,
+  paneDropTarget: null,
   fonts: DEFAULT_FONTS,
   activeWorkspaceIndex: 0,
   workspaces: [{ ...DEFAULT_EMPTY_WS }],
@@ -903,6 +911,52 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     });
 
     set({ draggingFilePath: null, fileDropTarget: null });
+  },
+
+  startPaneDrag: (paneId) => {
+    set({ draggingPaneId: paneId, paneDropTarget: null });
+  },
+
+  clearPaneDrag: () => {
+    set({ draggingPaneId: null, paneDropTarget: null });
+  },
+
+  setPaneDropTarget: (target) => {
+    set({ paneDropTarget: target });
+  },
+
+  dropPaneOnPane: (targetPaneId, zone) => {
+    const state = get();
+    const dragId = state.draggingPaneId;
+    if (!dragId || dragId === targetPaneId) {
+      set({ draggingPaneId: null, paneDropTarget: null });
+      return;
+    }
+
+    const isCenterDrop = zone === 'center';
+
+    if (isCenterDrop) {
+      // Swap: exchange pane IDs in the tile tree
+      if (state.tiled) {
+        set({ tiled: swapPanes(state.tiled, dragId, targetPaneId) });
+      }
+    } else {
+      // Split: remove dragged pane from tree, then split target with dragged pane
+      const splitDir = zone === 'left' || zone === 'right' ? 'v' : 'h';
+      const place = zone === 'left' || zone === 'top' ? 'before' : 'after';
+
+      if (state.tiled) {
+        let newTiled = closePane(state.tiled, dragId);
+        if (!newTiled) {
+          newTiled = { kind: 'pane', paneId: targetPaneId };
+        }
+        newTiled = splitLeaf(newTiled, targetPaneId, splitDir, dragId, 0.5, place);
+        set({ tiled: newTiled });
+      }
+    }
+
+    set({ draggingPaneId: null, paneDropTarget: null });
+    pushHistory();
   },
 
   setFont: (key, family) => {
