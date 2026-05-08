@@ -4,8 +4,11 @@ import { EditorState } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
 import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { createThemeExtension } from '../lib/codemirrorTheme';
+import { readFile } from '../lib/tauriFs';
 import type { Theme } from '../lib/themes';
 
 const DEFAULT_MARKDOWN = `# Hyprland Editor
@@ -32,6 +35,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({ paneId, theme }) => {
   const viewRef = useRef<EditorView | null>(null);
   const store = useWorkspaceStore;
   const editorFont = useWorkspaceStore((s) => s.fonts.editor);
+  const openFilePaths = useWorkspaceStore((s) => s.openFilePaths);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -71,6 +75,43 @@ export const EditorPane: React.FC<EditorPaneProps> = ({ paneId, theme }) => {
       viewRef.current = null;
     };
   }, [paneId, theme, editorFont]);
+
+  useEffect(() => {
+    const filePath = openFilePaths[paneId];
+    if (!filePath) return;
+
+    invoke('watch_file', { path: filePath });
+
+    const unlistenPromise = listen('file-changed', async (event) => {
+      const payload = event.payload as { path: string };
+      if (payload.path !== filePath) return;
+
+      const state = store.getState();
+      if (state.dirty[paneId]) return;
+
+      let text: string;
+      try {
+        text = await invoke<string>('crdt_get_content', { path: filePath });
+      } catch {
+        text = await readFile(filePath);
+      }
+
+      const view = viewRef.current;
+      if (!view) return;
+
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: text },
+      });
+      state.setContent(paneId, text);
+      store.setState({
+        dirty: { ...store.getState().dirty, [paneId]: false },
+      });
+    });
+
+    return () => {
+      unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [paneId, openFilePaths]);
 
   return (
     <div
