@@ -14,6 +14,7 @@ import { SettingsPane } from './components/SettingsPane';
 import { detectDropZone } from './lib/dropZone';
 import { layoutRects } from './lib/tree';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { listen } from '@tauri-apps/api/event';
 import { exit } from '@tauri-apps/plugin-process';
 import './App.css';
 
@@ -421,6 +422,29 @@ function App() {
   useEffect(() => {
     loadPreferences();
   }, [loadPreferences]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      unlisten = await listen<string>('menu-action', (event) => {
+        const action = event.payload;
+        switch (action) {
+          case 'open-workspace': openWorkspace(); break;
+          case 'open-file': openSingleFile(); break;
+          case 'new-file': newFile(); break;
+          case 'save': save(); break;
+          case 'toggle-tree': toggleTree(); break;
+          case 'toggle-settings': toggleSettings(); break;
+          case 'cycle-theme': cycleTheme(); break;
+          case 'find': {
+            if (focusedPaneId) focus(focusedPaneId);
+            break;
+          }
+        }
+      });
+    })();
+    return () => { unlisten?.(); };
+  }, [openWorkspace, openSingleFile, newFile, save, toggleTree, toggleSettings, cycleTheme, focusedPaneId, focus]);
 
   useEffect(() => {
     const onDragEnd = () => {

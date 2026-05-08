@@ -1,6 +1,8 @@
 use serde::Serialize;
 use font_kit::source::SystemSource;
 use std::sync::Mutex;
+use tauri::Emitter;
+use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 
 mod watcher;
 mod crdt;
@@ -150,6 +152,58 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_pty::init())
         .plugin(tauri_plugin_process::init())
+        .setup(|app| {
+            let file_menu = SubmenuBuilder::new(app, "File")
+                .item(&MenuItemBuilder::with_id("open-workspace", "Open Workspace…").build(app)?)
+                .item(&MenuItemBuilder::with_id("open-file", "Open File…").build(app)?)
+                .separator()
+                .item(&MenuItemBuilder::with_id("new-file", "New File").build(app)?)
+                .item(&MenuItemBuilder::with_id("save", "Save").build(app)?)
+                .separator()
+                .item(&PredefinedMenuItem::close_window(app, None)?)
+                .build()?;
+
+            let edit_menu = SubmenuBuilder::new(app, "Edit")
+                .item(&PredefinedMenuItem::undo(app, None)?)
+                .item(&PredefinedMenuItem::redo(app, None)?)
+                .separator()
+                .item(&PredefinedMenuItem::cut(app, None)?)
+                .item(&PredefinedMenuItem::copy(app, None)?)
+                .item(&PredefinedMenuItem::paste(app, None)?)
+                .separator()
+                .item(&MenuItemBuilder::with_id("find", "Find…").build(app)?)
+                .build()?;
+
+            let view_menu = SubmenuBuilder::new(app, "View")
+                .item(&MenuItemBuilder::with_id("toggle-tree", "Toggle File Tree").build(app)?)
+                .item(&MenuItemBuilder::with_id("toggle-settings", "Settings…").build(app)?)
+                .separator()
+                .item(&MenuItemBuilder::with_id("cycle-theme", "Cycle Theme").build(app)?)
+                .build()?;
+
+            let menu = MenuBuilder::new(app)
+                .item(&file_menu)
+                .item(&edit_menu)
+                .item(&view_menu)
+                .build()?;
+
+            app.set_menu(menu)?;
+
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            match event.id().as_ref() {
+                "open-workspace" => { let _ = app.emit("menu-action", "open-workspace"); }
+                "open-file" => { let _ = app.emit("menu-action", "open-file"); }
+                "new-file" => { let _ = app.emit("menu-action", "new-file"); }
+                "save" => { let _ = app.emit("menu-action", "save"); }
+                "find" => { let _ = app.emit("menu-action", "find"); }
+                "toggle-tree" => { let _ = app.emit("menu-action", "toggle-tree"); }
+                "toggle-settings" => { let _ = app.emit("menu-action", "toggle-settings"); }
+                "cycle-theme" => { let _ = app.emit("menu-action", "cycle-theme"); }
+                _ => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             list_dir,
             read_file,
