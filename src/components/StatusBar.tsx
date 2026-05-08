@@ -11,6 +11,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({ theme }) => {
   const tiled = useWorkspaceStore((s) => s.tiled);
   const focusedPaneId = useWorkspaceStore((s) => s.focusedPaneId);
   const panes = useWorkspaceStore((s) => s.panes);
+  const uiFont = useWorkspaceStore((s) => s.fonts.ui);
+  const activeWorkspaceIndex = useWorkspaceStore((s) => s.activeWorkspaceIndex);
+  const workspaceCount = useWorkspaceStore((s) => s.workspaces.length);
+  const switchWorkspace = useWorkspaceStore((s) => s.switchWorkspace);
+  const createWorkspace = useWorkspaceStore((s) => s.createWorkspace);
+  const closeWorkspace = useWorkspaceStore((s) => s.closeWorkspace);
 
   const paneCount = tiled ? collectPaneIds(tiled).length : 0;
   const layoutLabel = paneCount === 0 ? 'welcome' : `${paneCount}·pane`;
@@ -36,17 +42,31 @@ export const StatusBar: React.FC<StatusBarProps> = ({ theme }) => {
         alignItems: 'center',
         padding: '0 8px',
         gap: 12,
-        fontFamily: "'JetBrains Mono', monospace",
+        fontFamily: `"${uiFont}", "JetBrains Mono", monospace`,
         fontSize: 10,
         color: theme.muted,
         zIndex: 100,
       }}
     >
       {/* Workspace pills */}
-      <div style={{ display: 'flex', gap: 3 }}>
-        {[1, 2, 3, 4].map((n) => (
+      <div
+        style={{
+          display: 'flex',
+          gap: 3,
+          overflowX: 'auto',
+          flexShrink: 1,
+          maxWidth: 200,
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {Array.from({ length: workspaceCount }, (_, i) => (
           <span
-            key={n}
+            key={i}
+            onClick={() => switchWorkspace(i)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (workspaceCount > 1) closeWorkspace(i);
+            }}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -54,15 +74,41 @@ export const StatusBar: React.FC<StatusBarProps> = ({ theme }) => {
               width: 14,
               height: 14,
               borderRadius: 2,
-              background: n === 1 ? theme.accent : theme.line,
-              color: n === 1 ? theme.bg : theme.muted,
+              background: i === activeWorkspaceIndex ? theme.accent : theme.line,
+              color: i === activeWorkspaceIndex ? theme.bg : theme.muted,
               fontSize: 9,
               fontWeight: 600,
+              cursor: 'pointer',
+              userSelect: 'none',
             }}
+            title={`Workspace ${i + 1}${workspaceCount > 1 ? ' (right-click to close)' : ''}`}
           >
-            {n}
+            {i + 1}
           </span>
         ))}
+
+        {/* Add workspace button */}
+        <span
+          onClick={createWorkspace}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: 14,
+            height: 14,
+            borderRadius: 2,
+            background: theme.line,
+            color: theme.muted,
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: 'pointer',
+            userSelect: 'none',
+            lineHeight: 1,
+          }}
+          title="New workspace"
+        >
+          +
+        </span>
       </div>
 
       {/* Layout label */}

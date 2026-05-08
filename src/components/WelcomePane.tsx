@@ -40,7 +40,6 @@ export const WelcomePane: React.FC<WelcomePaneProps> = ({ theme, onOpenFolder, o
         </div>
         <div
           style={{
-            fontFamily: "'Inter', sans-serif",
             fontSize: 13,
             color: theme.muted,
             marginBottom: 16,
@@ -52,7 +51,6 @@ export const WelcomePane: React.FC<WelcomePaneProps> = ({ theme, onOpenFolder, o
           <button
             onClick={onOpenFolder}
             style={{
-              fontFamily: "'Inter', sans-serif",
               fontSize: 14,
               fontWeight: 600,
               padding: '12px 28px',
@@ -68,7 +66,6 @@ export const WelcomePane: React.FC<WelcomePaneProps> = ({ theme, onOpenFolder, o
           <button
             onClick={onNewFile}
             style={{
-              fontFamily: "'Inter', sans-serif",
               fontSize: 14,
               fontWeight: 600,
               padding: '12px 28px',
@@ -84,7 +81,7 @@ export const WelcomePane: React.FC<WelcomePaneProps> = ({ theme, onOpenFolder, o
         </div>
         <div
           style={{
-            fontFamily: "'JetBrains Mono', monospace",
+            fontFamily: 'monospace',
             fontSize: 10,
             color: theme.muted,
             marginTop: 24,

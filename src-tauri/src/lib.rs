@@ -1,6 +1,14 @@
 use serde::Serialize;
+use font_kit::source::SystemSource;
+use std::sync::Mutex;
+
+mod watcher;
+mod crdt;
+
+use crdt::CrdtManager;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DirEntry {
     name: String,
     path: String,
@@ -61,6 +69,45 @@ fn default_shell() -> String {
     }
 }
 
+#[derive(Serialize)]
+struct FontEntry {
+    family: String,
+}
+
+#[tauri::command]
+fn list_fonts() -> Result<Vec<FontEntry>, String> {
+    let source = SystemSource::new();
+    let families = source.all_families().map_err(|e| e.to_string())?;
+    let mut fonts: Vec<FontEntry> = families
+        .into_iter()
+        .map(|name| FontEntry { family: name })
+        .collect();
+    fonts.sort_by(|a, b| a.family.to_lowercase().cmp(&b.family.to_lowercase()));
+    fonts.dedup_by(|a, b| a.family == b.family);
+    Ok(fonts)
+}
+
+#[tauri::command]
+fn home_dir() -> Result<String, String> {
+    dirs::home_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .ok_or_else(|| "Could not determine home directory".to_string())
+}
+
+#[tauri::command]
+fn read_state_file(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn write_state_file(path: &str, content: &str) -> Result<(), String> {
+    // Ensure parent directory exists
+    if let Some(parent) = std::path::Path::new(path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, content).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
@@ -81,20 +128,42 @@ async fn pick_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
     }
 }
 
+#[tauri::command]
+fn crdt_load_file(state: tauri::State<'_, Mutex<CrdtManager>>, path: String, content: String) -> Result<Vec<u8>, String> {
+    let mut mgr = state.lock().map_err(|e| e.to_string())?;
+    mgr.load_file(&path, &content);
+    Ok(vec![])
+}
+
+#[tauri::command]
+fn crdt_get_content(state: tauri::State<'_, Mutex<CrdtManager>>, path: String) -> Result<String, String> {
+    let mgr = state.lock().map_err(|e| e.to_string())?;
+    mgr.get_content(&path).ok_or_else(|| "Document not found".to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(Mutex::new(CrdtManager::new()))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_pty::init())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             list_dir,
             read_file,
             write_file,
             default_shell,
+            list_fonts,
+            home_dir,
+            read_state_file,
+            write_state_file,
             pick_folder,
-            pick_file
+            pick_file,
+            watcher::watch_file,
+            crdt_load_file,
+            crdt_get_content
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

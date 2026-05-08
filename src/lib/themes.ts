@@ -1,4 +1,4 @@
-export type ThemeId = 'paper' | 'catppuccin' | 'gruvbox';
+export type ThemeId = 'paper' | 'catppuccin' | 'gruvbox' | 'nord';
 
 export interface Theme {
   bg: string;
@@ -54,6 +54,19 @@ export const THEMES: Record<ThemeId, Theme> = {
     tab: '#1d2021',
     tabActive: '#3c3836',
   },
+  nord: {
+    bg: '#2e3440',
+    fg: '#d8dee9',
+    muted: '#616e88',
+    sub: '#81a1c1',
+    line: '#4c566a',
+    accent: '#88c0d0',
+    glow: '#88c0d0',
+    glowSoft: 'rgba(136,192,208,0.22)',
+    chrome: '#3b4252',
+    tab: '#434c5e',
+    tabActive: '#4c566a',
+  },
 };
 
-export const THEME_ORDER: ThemeId[] = ['paper', 'catppuccin', 'gruvbox'];
+export const THEME_ORDER: ThemeId[] = ['paper', 'catppuccin', 'gruvbox', 'nord'];

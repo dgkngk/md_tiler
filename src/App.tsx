@@ -10,8 +10,11 @@ import { EditorPane } from './components/EditorPane';
 import { PreviewPane } from './components/PreviewPane';
 import { TreePane } from './components/TreePane';
 import { TerminalPane } from './components/TerminalPane';
+import { SettingsPane } from './components/SettingsPane';
 import { detectDropZone } from './lib/dropZone';
 import { layoutRects } from './lib/tree';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { exit } from '@tauri-apps/plugin-process';
 import './App.css';
 
 function App() {
@@ -22,6 +25,8 @@ function App() {
   const dirty = useWorkspaceStore((s) => s.dirty);
   const focusedPaneId = useWorkspaceStore((s) => s.focusedPaneId);
   const showWelcome = useWorkspaceStore((s) => s.showWelcome);
+  const showSettings = useWorkspaceStore((s) => s.showSettings);
+  const fonts = useWorkspaceStore((s) => s.fonts);
   const draggingFilePath = useWorkspaceStore((s) => s.draggingFilePath);
   const fileDropTarget = useWorkspaceStore((s) => s.fileDropTarget);
 
@@ -34,6 +39,7 @@ function App() {
   const tilePane = useWorkspaceStore((s) => s.tilePane);
   const toggleTree = useWorkspaceStore((s) => s.toggleTree);
   const cycleTheme = useWorkspaceStore((s) => s.cycleTheme);
+  const toggleSettings = useWorkspaceStore((s) => s.toggleSettings);
   const openWorkspace = useWorkspaceStore((s) => s.openWorkspace);
   const openSingleFile = useWorkspaceStore((s) => s.openSingleFile);
   const newFile = useWorkspaceStore((s) => s.newFile);
@@ -44,6 +50,11 @@ function App() {
   const dropFileOnPane = useWorkspaceStore((s) => s.dropFileOnPane);
   const moveFloatingPane = useWorkspaceStore((s) => s.moveFloatingPane);
   const resizeFloatingPane = useWorkspaceStore((s) => s.resizeFloatingPane);
+  const activeWorkspaceIndex = useWorkspaceStore((s) => s.activeWorkspaceIndex);
+  const workspaceCount = useWorkspaceStore((s) => s.workspaces.length);
+  const switchWorkspace = useWorkspaceStore((s) => s.switchWorkspace);
+  const closeWorkspace = useWorkspaceStore((s) => s.closeWorkspace);
+  const loadPreferences = useWorkspaceStore((s) => s.loadPreferences);
 
   const [windowSize, setWindowSize] = useState({
     w: window.innerWidth,
@@ -195,6 +206,26 @@ function App() {
 
       if (!super_) return;
 
+      // ── Workspace switching ──
+      if (e.key === '[') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        switchWorkspace((activeWorkspaceIndex - 1 + workspaceCount) % workspaceCount);
+        return;
+      }
+      if (e.key === ']') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        switchWorkspace((activeWorkspaceIndex + 1) % workspaceCount);
+        return;
+      }
+      if (e.key === 'w' || e.key === 'W') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeWorkspace();
+        return;
+      }
+
       const key = e.key.toLowerCase();
 
       // ── Super+Shift combos ──
@@ -289,7 +320,8 @@ function App() {
           e.stopImmediatePropagation();
           forceSplitDirRef.current = 'v';
           return;
-        case 'h': // move focus left
+        case 'h': // move focus left (or pass-through to editor for replace)
+          if (focusedPaneId && panes[focusedPaneId]?.kind === 'editor') return; // let CodeMirror handle Ctrl+H replace
           e.preventDefault();
           e.stopImmediatePropagation();
           moveFocus('left');
@@ -324,10 +356,6 @@ function App() {
             floatPane(focusedPaneId);
           }
           return;
-        case 'f': // maximize (no-op)
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          return;
         case 'o': // open workspace
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -343,10 +371,10 @@ function App() {
           e.stopImmediatePropagation();
           save();
           return;
-        case ',': // cycle theme
+        case ',': // toggle settings
           e.preventDefault();
           e.stopImmediatePropagation();
-          cycleTheme();
+          toggleSettings();
           return;
         case 'tab': // next pane
           e.preventDefault();
@@ -355,7 +383,7 @@ function App() {
           return;
       }
     },
-    [spawn, close, moveFocus, swapFocus, resizeFocus, floatPane, tilePane, findNearestTilePane, toggleTree, cycleTheme, openWorkspace, openSingleFile, newFile, save, focusedPaneId, floating, nextPane],
+    [spawn, close, moveFocus, swapFocus, resizeFocus, floatPane, tilePane, findNearestTilePane, toggleTree, cycleTheme, toggleSettings, openWorkspace, openSingleFile, newFile, save, focusedPaneId, floating, panes, nextPane, switchWorkspace, closeWorkspace, activeWorkspaceIndex, workspaceCount],
   );
 
   useEffect(() => {
@@ -364,12 +392,38 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [handleKeyDown]);
 
+  // Persist workspace state on window close
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    getCurrentWebviewWindow().onCloseRequested(async (event) => {
+      // Must prevent default — otherwise Tauri closes the window
+      // before the async persist completes, crashing in a destroyed context
+      event.preventDefault();
+      try {
+        await useWorkspaceStore.getState().forcePersist();
+      } catch (e) {
+        console.error('Failed to persist on close:', e);
+      }
+      // Use exit(0) instead of destroy() — destroy() bypasses ExitRequested
+      // and leaves the app process alive on Linux
+      await exit(0);
+    }).then((fn) => { unlisten = fn; });
+
+    return () => { unlisten?.(); };
+  }, []);
+
+  useEffect(() => {
+    loadPreferences();
+  }, [loadPreferences]);
+
   if (showWelcome) {
     return <WelcomePane theme={theme} onOpenFolder={openWorkspace} onNewFile={newFile} />;
   }
 
   const statusBarHeight = 22;
   const treeRect = { x: 0, y: 0, w: windowSize.w, h: windowSize.h - statusBarHeight };
+
+  const uiFontFamily = `"${fonts.ui}", "Inter", sans-serif`;
 
   return (
     <div
@@ -379,8 +433,10 @@ function App() {
         height: '100vh',
         overflow: 'hidden',
         background: theme.bg,
+        fontFamily: uiFontFamily,
       }}
     >
+      {showSettings && <SettingsPane theme={theme} />}
       {tiled && <TileTree node={tiled} rect={treeRect} theme={theme} />}
       {floating.map((fp) => {
         const pane = panes[fp.paneId];

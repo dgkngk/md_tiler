@@ -1,15 +1,18 @@
 import { create } from 'zustand';
 import { type Node, type SplitPathPart, splitLeaf, closePane, focusNeighbor, swapPanes, resizePane, collectPaneIds, layoutRects, setSplitRatioByPath } from '../lib/tree';
-import { type ThemeId } from '../lib/themes';
+import { type ThemeId, THEME_ORDER } from '../lib/themes';
 import { readFile, writeFile, pickFolder, pickFile } from '../lib/tauriFs';
 import { type DropZone } from '../lib/dropZone';
+import { type FontSettings, DEFAULT_FONTS } from '../lib/fonts';
+import { invoke } from '@tauri-apps/api/core';
 
 export type PaneKind = 'editor' | 'preview' | 'terminal' | 'tree';
 
 export type Pane = {
   id: string;
   kind: PaneKind;
-  target?: string;
+  target?: string;      // editor pane ID (legacy, keep for compat)
+  filePath?: string;    // file path for preview panes
 };
 
 export type FloatingPane = {
@@ -28,10 +31,23 @@ export type HistoryState = {
   dirty: Record<string, boolean>;
   openFilePaths: Record<string, string>;
   focusedPaneId: string | null;
-  workspacePath: string | null;
   nextPaneNum: number;
   nextUntitledNum: number;
   showWelcome: boolean;
+};
+
+export type WorkspaceState = {
+  tiled: Node | null;
+  floating: FloatingPane[];
+  panes: Record<string, Pane>;
+  contents: Record<string, string>;
+  dirty: Record<string, boolean>;
+  focusedPaneId: string | null;
+  openFilePaths: Record<string, string>;
+  nextPaneNum: number;
+  nextUntitledNum: number;
+  history: HistoryState[];
+  historyIndex: number;
 };
 
 export type FileDropTarget = {
@@ -55,14 +71,17 @@ export type Workspace = {
   dirty: Record<string, boolean>;
   focusedPaneId: string | null;
   showWelcome: boolean;
+  showSettings: boolean;
   nextPaneNum: number;
   workspacePath: string | null;
   openFilePaths: Record<string, string>;
   nextUntitledNum: number;
   draggingFilePath: string | null;
   fileDropTarget: FileDropTarget | null;
-  history: HistoryState[];
-  historyIndex: number;
+  fonts: FontSettings;
+  activeWorkspaceIndex: number;
+  workspaces: WorkspaceState[];
+  workspaceGeneration: number;
 };
 
 export type WorkspaceActions = {
@@ -96,11 +115,153 @@ export type WorkspaceActions = {
   clearFileDrag: () => void;
   setFileDropTarget: (target: FileDropTarget | null) => void;
   dropFileOnPane: (paneId: string, zone: DropZone) => void;
+  setFont: (key: keyof FontSettings, family: string) => void;
+  toggleSettings: () => void;
   undo: () => void;
   redo: () => void;
+  switchWorkspace: (idx: number) => void;
+  createWorkspace: () => void;
+  closeWorkspace: (idx?: number) => void;
+  forcePersist: () => Promise<void>;
+  loadPreferences: () => Promise<void>;
 };
 
-const THEME_ORDER: ThemeId[] = ['paper', 'catppuccin', 'gruvbox'];
+// ── Persistence ──
+
+type PersistedState = {
+  version: number;
+  workspaces: Array<{
+    tiled: Node | null;
+    floating: FloatingPane[];
+    panes: Record<string, Pane>;
+    openFilePaths: Record<string, string>;
+    focusedPaneId: string | null;
+    nextPaneNum: number;
+    nextUntitledNum: number;
+  }>;
+  activeWorkspaceIndex: number;
+  workspacePath: string | null;
+};
+
+function stateFilePath(workspacePath: string): string {
+  return `${workspacePath}/.mdtiler/state.json`;
+}
+
+let _persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function persistState(workspacePath: string, state: Workspace): Promise<void> {
+  const payload: PersistedState = {
+    version: 1,
+    workspaces: state.workspaces.map((ws) => ({
+      tiled: ws.tiled,
+      floating: ws.floating,
+      panes: ws.panes,
+      openFilePaths: ws.openFilePaths,
+      focusedPaneId: ws.focusedPaneId,
+      nextPaneNum: ws.nextPaneNum,
+      nextUntitledNum: ws.nextUntitledNum,
+    })),
+    activeWorkspaceIndex: state.activeWorkspaceIndex,
+    workspacePath: state.workspacePath,
+  };
+  try {
+    await invoke('write_state_file', {
+      path: stateFilePath(workspacePath),
+      content: JSON.stringify(payload, null, 2),
+    });
+  } catch (e) {
+    console.error('Failed to persist state:', e);
+  }
+}
+
+function debouncedPersist(workspacePath: string, state: Workspace): void {
+  if (_persistTimer) clearTimeout(_persistTimer);
+  _persistTimer = setTimeout(() => {
+    _persistTimer = null;
+    persistState(workspacePath, state);
+  }, 500);
+}
+
+async function restoreState(workspacePath: string): Promise<Partial<Workspace> | null> {
+  try {
+    const json = await invoke<string>('read_state_file', {
+      path: stateFilePath(workspacePath),
+    });
+    const data = JSON.parse(json) as PersistedState;
+    if (data.version !== 1) return null;
+
+    // Helper to get fields from a workspace snapshot
+    const ws = data.workspaces[data.activeWorkspaceIndex ?? 0] ?? data.workspaces[0] ?? {};
+
+    return {
+      workspaces: data.workspaces.map((w) => ({
+        ...w,
+        contents: {},
+        dirty: {},
+        history: [],
+        historyIndex: -1,
+      })),
+      activeWorkspaceIndex: data.activeWorkspaceIndex ?? 0,
+      workspacePath: data.workspacePath,
+      // Restore top-level from active workspace
+      tiled: ws.tiled ?? null,
+      floating: ws.floating ?? [],
+      panes: ws.panes ?? {},
+      contents: {},
+      dirty: {},
+      focusedPaneId: ws.focusedPaneId ?? null,
+      openFilePaths: ws.openFilePaths ?? {},
+      nextPaneNum: ws.nextPaneNum ?? 1,
+      nextUntitledNum: ws.nextUntitledNum ?? 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ── Preferences persistence (app-wide, not per-workspace) ──
+
+type Preferences = {
+  version: number;
+  theme: ThemeId;
+  fonts: FontSettings;
+};
+
+const PREFS_PATH = '.config/md_tiler/preferences.json';
+
+async function prefsFilePath(): Promise<string> {
+  const home = await invoke<string>('home_dir');
+  return `${home}/${PREFS_PATH}`;
+}
+
+async function persistPreferences(state: Pick<Workspace, 'theme' | 'fonts'>): Promise<void> {
+  const payload: Preferences = {
+    version: 1,
+    theme: state.theme,
+    fonts: state.fonts,
+  };
+  try {
+    await invoke('write_state_file', {
+      path: await prefsFilePath(),
+      content: JSON.stringify(payload, null, 2),
+    });
+  } catch (e) {
+    console.error('Failed to persist preferences:', e);
+  }
+}
+
+async function restorePreferences(): Promise<Partial<Pick<Workspace, 'theme' | 'fonts'>> | null> {
+  try {
+    const json = await invoke<string>('read_state_file', {
+      path: await prefsFilePath(),
+    });
+    const data = JSON.parse(json) as Preferences;
+    if (data.version !== 1) return null;
+    return { theme: data.theme, fonts: data.fonts };
+  } catch {
+    return null;
+  }
+}
 
 const DEFAULT_EDITOR_CONTENT = `# Hyprland Editor
 
@@ -132,34 +293,68 @@ function autoDirForPane(tiled: Node | null, paneId: string): 'h' | 'v' {
   return rect.w >= rect.h ? 'v' : 'h';
 }
 
-function snapshot(state: Workspace & WorkspaceActions): HistoryState {
-  return {
-    tiled: state.tiled,
-    floating: state.floating,
-    panes: state.panes,
-    contents: state.contents,
-    dirty: state.dirty,
-    openFilePaths: state.openFilePaths,
-    focusedPaneId: state.focusedPaneId,
-    workspacePath: state.workspacePath,
-    nextPaneNum: state.nextPaneNum,
-    nextUntitledNum: state.nextUntitledNum,
-    showWelcome: state.showWelcome,
-  };
-}
+const DEFAULT_EMPTY_WS: WorkspaceState = {
+  tiled: null,
+  floating: [],
+  panes: {},
+  contents: {},
+  dirty: {},
+  focusedPaneId: null,
+  openFilePaths: {},
+  nextPaneNum: 1,
+  nextUntitledNum: 1,
+  history: [],
+  historyIndex: -1,
+};
 
 export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get) => {
+  function snapshotCurrentWorkspace(): WorkspaceState {
+    const s = get();
+    const ws = s.workspaces[s.activeWorkspaceIndex];
+    return {
+      tiled: s.tiled,
+      floating: s.floating,
+      panes: { ...s.panes },
+      contents: { ...s.contents },
+      dirty: { ...s.dirty },
+      focusedPaneId: s.focusedPaneId,
+      openFilePaths: { ...s.openFilePaths },
+      nextPaneNum: s.nextPaneNum,
+      nextUntitledNum: s.nextUntitledNum,
+      history: ws?.history ?? [],
+      historyIndex: ws?.historyIndex ?? -1,
+    };
+  }
+
   function pushHistory() {
     const state = get();
-    const snap = snapshot(state);
-    const { history, historyIndex } = state;
-    const newHistory = history.slice(0, historyIndex + 1);
-    newHistory.push(snap);
-    if (newHistory.length > 50) {
-      newHistory.shift();
-    }
+    const ws = state.workspaces[state.activeWorkspaceIndex];
+    if (!ws) return;
+
+    const snap: HistoryState = {
+      tiled: state.tiled,
+      floating: state.floating,
+      panes: state.panes,
+      contents: state.contents,
+      dirty: state.dirty,
+      openFilePaths: state.openFilePaths,
+      focusedPaneId: state.focusedPaneId,
+      nextPaneNum: state.nextPaneNum,
+      nextUntitledNum: state.nextUntitledNum,
+      showWelcome: state.showWelcome,
+    };
+
+    const newHistory = [...ws.history.slice(0, ws.historyIndex + 1), snap];
+    if (newHistory.length > 50) newHistory.shift();
     const newIndex = newHistory.length - 1;
-    set({ history: newHistory, historyIndex: newIndex });
+
+    const newWorkspaces = [...state.workspaces];
+    newWorkspaces[state.activeWorkspaceIndex] = { ...ws, history: newHistory, historyIndex: newIndex };
+    set({ workspaces: newWorkspaces });
+
+    if (state.workspacePath) {
+      debouncedPersist(state.workspacePath, get());
+    }
   }
 
   return {
@@ -171,18 +366,21 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
   dirty: {},
   focusedPaneId: null,
   showWelcome: true,
+  showSettings: false,
   nextPaneNum: 1,
   workspacePath: null,
   openFilePaths: {},
   nextUntitledNum: 1,
   draggingFilePath: null,
   fileDropTarget: null,
-  history: [],
-  historyIndex: -1,
+  fonts: DEFAULT_FONTS,
+  activeWorkspaceIndex: 0,
+  workspaces: [{ ...DEFAULT_EMPTY_WS }],
+  workspaceGeneration: 0,
 
   spawn: (kind, opts) => {
     const state = get();
-    let { tiled, panes, focusedPaneId, nextPaneNum, showWelcome, contents, dirty } = state;
+    let { tiled, panes, focusedPaneId, nextPaneNum, showWelcome, contents, dirty, openFilePaths } = state;
 
     // Close welcome first
     if (showWelcome) {
@@ -204,7 +402,8 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
       }
     }
 
-    const newPane: Pane = { id: paneId, kind, target };
+    const filePath = kind === 'preview' && target ? openFilePaths[target] : undefined;
+    const newPane: Pane = { id: paneId, kind, target, filePath };
     panes = { ...panes, [paneId]: newPane };
 
     // Tree panes don't need content/dirty
@@ -443,6 +642,8 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
 
   setTheme: (t) => {
     set({ theme: t });
+    pushHistory();
+    persistPreferences(get());
   },
 
   cycleTheme: () => {
@@ -450,6 +651,8 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     const idx = THEME_ORDER.indexOf(state.theme);
     const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
     set({ theme: next });
+    pushHistory();
+    persistPreferences(get());
   },
 
   openWorkspace: async () => {
@@ -564,8 +767,9 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     const state = get();
     const pane = state.panes[previewPaneId];
     if (!pane) return;
+    const filePath = state.openFilePaths[editorPaneId];
     set({
-      panes: { ...state.panes, [previewPaneId]: { ...pane, target: editorPaneId } },
+      panes: { ...state.panes, [previewPaneId]: { ...pane, target: editorPaneId, filePath } },
     });
     pushHistory();
   },
@@ -701,8 +905,79 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
     set({ draggingFilePath: null, fileDropTarget: null });
   },
 
-  loadWorkspace: (path) => {
-    // Close all panes and reset
+  setFont: (key, family) => {
+    set((state) => ({ fonts: { ...state.fonts, [key]: family } }));
+    pushHistory();
+    persistPreferences(get());
+  },
+
+  toggleSettings: () => {
+    set((state) => ({ showSettings: !state.showSettings }));
+  },
+
+  loadWorkspace: async (path) => {
+    // Try restoring previous state first
+    const restored = await restoreState(path);
+
+    if (restored) {
+      // Compute nextPaneNum from existing panes
+      const paneIds = Object.keys(restored.panes ?? {});
+      const maxNum = paneIds.reduce((max, id) => {
+        const n = parseInt(id.slice(1), 10);
+        return isNaN(n) ? max : Math.max(max, n);
+      }, 0);
+
+      set({
+        workspacePath: path,
+        showWelcome: false,
+        tiled: restored.tiled ?? null,
+        floating: restored.floating ?? [],
+        panes: restored.panes ?? {},
+        contents: {},
+        dirty: {},
+        openFilePaths: restored.openFilePaths ?? {},
+        focusedPaneId: restored.focusedPaneId ?? null,
+        nextPaneNum: maxNum + 1,
+        nextUntitledNum: restored.nextUntitledNum ?? 1,
+        workspaces: (restored.workspaces?.length ? restored.workspaces : [{ ...DEFAULT_EMPTY_WS }]),
+        activeWorkspaceIndex: restored.activeWorkspaceIndex ?? 0,
+        workspaceGeneration: 0,
+        draggingFilePath: null,
+        fileDropTarget: null,
+      });
+
+      // Capture generation before async reads — discard if workspace changed
+      const gen = get().workspaceGeneration;
+
+      // Re-read open file contents into panes
+      const fp = restored.openFilePaths ?? {};
+      const entries = Object.entries(fp) as [string, string][];
+      for (const [paneId, filePath] of entries) {
+        try {
+          const content = await readFile(filePath);
+          // Abort if workspace switched while we were reading
+          if (get().workspaceGeneration !== gen) return;
+          set((s) => ({
+            contents: { ...s.contents, [paneId]: content },
+            dirty: { ...s.dirty, [paneId]: false },
+          }));
+        } catch {
+          // File gone, pane shows empty
+        }
+      }
+
+      // Ensure tree pane exists if tiled is empty
+      if (!restored.tiled) {
+        get().spawn('tree');
+      }
+
+      // Persist restored state (theme/fonts frozen during restore)
+      debouncedPersist(path, get());
+
+      return;
+    }
+
+    // Clean start: close all panes and reset
     set({
       workspacePath: path,
       showWelcome: false,
@@ -721,19 +996,137 @@ export const useWorkspaceStore = create<Workspace & WorkspaceActions>((set, get)
   },
 
   undo: () => {
-    const { history, historyIndex } = get();
-    if (historyIndex <= 0) return;
-    const newIndex = historyIndex - 1;
-    const snap = history[newIndex];
-    set({ ...snap, historyIndex: newIndex });
+    const state = get();
+    const ws = state.workspaces[state.activeWorkspaceIndex];
+    if (!ws || ws.historyIndex <= 0) return;
+    const newIndex = ws.historyIndex - 1;
+    const snap = ws.history[newIndex];
+    const newWorkspaces = [...state.workspaces];
+    newWorkspaces[state.activeWorkspaceIndex] = { ...ws, historyIndex: newIndex };
+    set({ ...snap, workspaces: newWorkspaces });
   },
 
   redo: () => {
-    const { history, historyIndex } = get();
-    if (historyIndex >= history.length - 1) return;
-    const newIndex = historyIndex + 1;
-    const snap = history[newIndex];
-    set({ ...snap, historyIndex: newIndex });
+    const state = get();
+    const ws = state.workspaces[state.activeWorkspaceIndex];
+    if (!ws || ws.historyIndex >= ws.history.length - 1) return;
+    const newIndex = ws.historyIndex + 1;
+    const snap = ws.history[newIndex];
+    const newWorkspaces = [...state.workspaces];
+    newWorkspaces[state.activeWorkspaceIndex] = { ...ws, historyIndex: newIndex };
+    set({ ...snap, workspaces: newWorkspaces });
+  },
+
+  switchWorkspace: (idx: number) => {
+    const state = get();
+    if (Number.isNaN(idx) || idx === state.activeWorkspaceIndex) return;
+    if (idx < 0 || idx >= state.workspaces.length) return;
+
+    // Save current workspace state
+    const newWorkspaces = [...state.workspaces];
+    newWorkspaces[state.activeWorkspaceIndex] = snapshotCurrentWorkspace();
+
+    // Restore target workspace
+    const target = newWorkspaces[idx];
+    set({
+      workspaces: newWorkspaces,
+      activeWorkspaceIndex: idx,
+      workspaceGeneration: state.workspaceGeneration + 1,
+      tiled: target.tiled,
+      floating: target.floating,
+      panes: target.panes,
+      contents: target.contents,
+      dirty: target.dirty,
+      focusedPaneId: target.focusedPaneId,
+      openFilePaths: target.openFilePaths,
+      nextPaneNum: target.nextPaneNum,
+      nextUntitledNum: target.nextUntitledNum,
+      showWelcome: Object.keys(target.panes).length === 0,
+    });
+  },
+
+  createWorkspace: () => {
+    const state = get();
+    const newWS: WorkspaceState = {
+      tiled: null, floating: [], panes: {}, contents: {},
+      dirty: {}, focusedPaneId: null, openFilePaths: {},
+      nextPaneNum: 1, nextUntitledNum: 1,
+      history: [], historyIndex: -1,
+    };
+    const newIdx = state.workspaces.length;
+    const newWorkspaces = [...state.workspaces];
+    newWorkspaces[state.activeWorkspaceIndex] = snapshotCurrentWorkspace();
+    newWorkspaces.push(newWS);
+
+    set({
+      workspaces: newWorkspaces,
+      activeWorkspaceIndex: newIdx,
+      workspaceGeneration: state.workspaceGeneration + 1,
+      tiled: null, floating: [], panes: {}, contents: {},
+      dirty: {}, focusedPaneId: null, openFilePaths: {},
+      nextPaneNum: 1, nextUntitledNum: 1,
+      showWelcome: state.workspacePath ? false : true,
+    });
+    if (state.workspacePath) {
+      get().spawn('tree');
+    }
+  },
+
+  closeWorkspace: (idx?: number) => {
+    const state = get();
+    const targetIdx = idx ?? state.activeWorkspaceIndex;
+    if (targetIdx < 0 || targetIdx >= state.workspaces.length) return;
+    if (state.workspaces.length <= 1) return;
+
+    // Save current state first
+    let newWorkspaces = [...state.workspaces];
+    newWorkspaces[state.activeWorkspaceIndex] = snapshotCurrentWorkspace();
+
+    // Remove target workspace
+    newWorkspaces.splice(targetIdx, 1);
+
+    // Determine new active index
+    let newActive = state.activeWorkspaceIndex;
+    if (targetIdx < newActive) newActive -= 1;
+    else if (targetIdx === newActive && newActive >= newWorkspaces.length) newActive = newWorkspaces.length - 1;
+
+    const target = newWorkspaces[newActive];
+    set({
+      workspaces: newWorkspaces,
+      activeWorkspaceIndex: newActive,
+      workspaceGeneration: state.workspaceGeneration + 1,
+      tiled: target.tiled,
+      floating: target.floating,
+      panes: target.panes,
+      contents: target.contents,
+      dirty: target.dirty,
+      focusedPaneId: target.focusedPaneId,
+      openFilePaths: target.openFilePaths,
+      nextPaneNum: target.nextPaneNum,
+      nextUntitledNum: target.nextUntitledNum,
+      showWelcome: Object.keys(target.panes).length === 0,
+    });
+  },
+
+  loadPreferences: async () => {
+    const prefs = await restorePreferences();
+    if (prefs?.theme) set({ theme: prefs.theme });
+    if (prefs?.fonts) set({ fonts: prefs.fonts });
+  },
+
+  forcePersist: async () => {
+    const state = get();
+
+    // Snapshot current workspace into workspaces array
+    const newWorkspaces = [...state.workspaces];
+    newWorkspaces[state.activeWorkspaceIndex] = snapshotCurrentWorkspace();
+    set({ workspaces: newWorkspaces });
+
+    // Persist workspace state and preferences in parallel
+    await Promise.all([
+      state.workspacePath ? persistState(state.workspacePath, get()) : Promise.resolve(),
+      persistPreferences(get()),
+    ]);
   },
   };
 });

@@ -64,41 +64,45 @@ export const TreePane: React.FC<TreePaneProps> = ({ theme }) => {
 
   const toggleExpand = useCallback(async (node: TreeNode) => {
     if (!node.isDir) return;
-    const newExpanded = new Set(expanded);
-    if (newExpanded.has(node.path)) {
-      newExpanded.delete(node.path);
-      setExpanded(newExpanded);
-    } else {
-      newExpanded.add(node.path);
-      setExpanded(newExpanded);
-      // Lazy-load children if not yet loaded
-      if (!node.loaded) {
-        try {
-          const entries = await listDir(node.path);
-          const children: TreeNode[] = entries.map((e: DirEntry) => ({
-            name: e.name,
-            path: e.path,
-            isDir: e.isDir,
-            children: e.isDir ? [] : undefined,
-            loaded: !e.isDir,
-          }));
-          const updateChildren = (nodes: TreeNode[]): TreeNode[] =>
-            nodes.map((n) => {
-              if (n.path === node.path) {
-                return { ...n, children, loaded: true };
-              }
-              if (n.children) {
-                return { ...n, children: updateChildren(n.children) };
-              }
-              return n;
-            });
-          setTreeData((prev) => updateChildren(prev));
-        } catch {
-          // ignore errors
-        }
+
+    // If children not loaded yet, load them first before toggling expand
+    if (!node.loaded) {
+      try {
+        const entries = await listDir(node.path);
+        const children: TreeNode[] = entries.map((e: DirEntry) => ({
+          name: e.name,
+          path: e.path,
+          isDir: e.isDir,
+          children: e.isDir ? [] : undefined,
+          loaded: !e.isDir,
+        }));
+        const updateChildren = (nodes: TreeNode[]): TreeNode[] =>
+          nodes.map((n) => {
+            if (n.path === node.path) {
+              return { ...n, children, loaded: true };
+            }
+            if (n.children) {
+              return { ...n, children: updateChildren(n.children) };
+            }
+            return n;
+          });
+        setTreeData((prev) => updateChildren(prev));
+      } catch {
+        return; // Don't toggle if loading failed
       }
     }
-  }, [expanded]);
+
+    // Toggle expand after children are guaranteed to be loaded
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(node.path)) {
+        next.delete(node.path);
+      } else {
+        next.add(node.path);
+      }
+      return next;
+    });
+  }, []);
 
   const handleFileClick = useCallback((node: TreeNode, forceSplit: boolean = false) => {
     if (node.isDir) return;

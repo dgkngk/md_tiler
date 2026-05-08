@@ -15,6 +15,7 @@ export type TerminalPaneProps = {
 export const TerminalPane: React.FC<TerminalPaneProps> = ({ paneId, theme }) => {
   const workspacePath = useWorkspaceStore((s) => s.workspacePath);
   const focus = useWorkspaceStore((s) => s.focus);
+  const terminalFont = useWorkspaceStore((s) => s.fonts.terminal);
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -27,14 +28,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ paneId, theme }) => 
       foreground: theme.fg,
       cursor: theme.accent,
     };
-  }, [theme]);
+    termRef.current.options.fontFamily = `"${terminalFont}", monospace`;
+  }, [theme, terminalFont]);
 
   useEffect(() => {
     if (!containerRef.current) return;
 
     const term = new Terminal({
       cursorBlink: true,
-      fontFamily: "'JetBrains Mono', monospace",
+      fontFamily: `"${terminalFont}", "JetBrains Mono", monospace`,
       fontSize: 12,
       lineHeight: 1.35,
       theme: {

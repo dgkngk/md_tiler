@@ -12,6 +12,7 @@
     "fs:allow-write-file",
     "fs:allow-read-text-file",
     "fs:scope",
-    "pty:default"
+    "pty:default",
+    "process:default"
   ]
 }

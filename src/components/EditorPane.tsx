@@ -1,9 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import { EditorView } from '@codemirror/view';
+import { EditorView, keymap } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
 import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
-import { keymap } from '@codemirror/view';
+import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { createThemeExtension } from '../lib/codemirrorTheme';
 import type { Theme } from '../lib/themes';
@@ -31,6 +31,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({ paneId, theme }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const store = useWorkspaceStore;
+  const editorFont = useWorkspaceStore((s) => s.fonts.editor);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -44,14 +45,18 @@ export const EditorPane: React.FC<EditorPaneProps> = ({ paneId, theme }) => {
       }
     });
 
+    const currentFont = store.getState().fonts.editor;
+
     const view = new EditorView({
       state: EditorState.create({
         doc,
         extensions: [
           markdown(),
           history(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
-          createThemeExtension(theme),
+          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+          search({ top: false }),
+          highlightSelectionMatches(),
+          createThemeExtension(theme, currentFont),
           EditorView.lineWrapping,
           updateListener,
         ],
@@ -65,7 +70,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({ paneId, theme }) => {
       view.destroy();
       viewRef.current = null;
     };
-  }, [paneId, theme]);
+  }, [paneId, theme, editorFont]);
 
   return (
     <div
