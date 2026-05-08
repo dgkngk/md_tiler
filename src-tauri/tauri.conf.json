@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "markdown-tiler",
+  "productName": "Markdown Tiler",
   "version": "0.1.0",
   "identifier": "com.dgkngk.markdown-tiler",
   "build": {
@@ -14,7 +14,11 @@
       {
         "title": "Markdown Tiler",
         "width": 1200,
-        "height": 800
+        "height": 800,
+        "minWidth": 600,
+        "minHeight": 400,
+        "decorations": true,
+        "center": true
       }
     ],
     "security": {
@@ -30,6 +34,14 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "A keyboard-driven tiling markdown editor",
+    "longDescription": "Markdown Tiler is a Hyprland-style tiling markdown editor with live preview, terminal, and file tree — all as first-class tileable panes.",
+    "linux": {
+      "deb": {
+        "depends": []
+      }
+    }
   }
 }
