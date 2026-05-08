@@ -26,8 +26,8 @@ impl CrdtManager {
 
     pub fn get_content(&self, path: &str) -> Option<String> {
         let doc = self.docs.get(path)?;
-        let txn = doc.transact();
         let text = doc.get_or_insert_text("content");
+        let txn = doc.transact();
         Some(text.get_string(&txn))
     }
 
@@ -37,5 +37,40 @@ impl CrdtManager {
         let decoded = Update::decode_v2(update).map_err(|e| e.to_string())?;
         let _ = txn.apply_update(decoded);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_load_and_get() {
+        let mut mgr = CrdtManager::new();
+        mgr.load_file("/test.md", "# Hello");
+        assert_eq!(mgr.get_content("/test.md").unwrap(), "# Hello");
+    }
+
+    #[test]
+    fn test_get_missing() {
+        let mgr = CrdtManager::new();
+        assert!(mgr.get_content("/nonexistent").is_none());
+    }
+
+    #[test]
+    fn test_overwrite() {
+        let mut mgr = CrdtManager::new();
+        mgr.load_file("/test.md", "v1");
+        mgr.load_file("/test.md", "v2");
+        assert_eq!(mgr.get_content("/test.md").unwrap(), "v2");
+    }
+
+    #[test]
+    fn test_multiple_files() {
+        let mut mgr = CrdtManager::new();
+        mgr.load_file("/a.md", "alpha");
+        mgr.load_file("/b.md", "beta");
+        assert_eq!(mgr.get_content("/a.md").unwrap(), "alpha");
+        assert_eq!(mgr.get_content("/b.md").unwrap(), "beta");
     }
 }
