@@ -9,7 +9,7 @@
 | workspace | snapshot of tiled+floating+panes+contents+dirty+openFilePaths |
 | generation | counter incremented on workspace switch, prevents async cross-ws corruption |
 | CRDT | `yrs`-based Yjs doc store for file content (future collab foundation) |
-| watcher | `notify`+`notify-debouncer-full` file watcher, emits `file-changed` Tauri events |
+| watcher | `notify`+`notify-debouncer-full` file watcher, emits `file-changed` Tauri events; debouncer kept alive in `spawn_blocking` thread |
 | preferences | theme+fonts persisted to `~/.config/md_tiler/preferences.json` (NOT per-workspace) |
 
 ## §C — Constraints
@@ -36,12 +36,12 @@ src-tauri/src/
   main.rs         — entry point
 
 src/
-  App.tsx          — root: keyboard bindings, floating drag, window close, render tree
+  App.tsx          — root: keyboard bindings, floating drag, pane drag-to-split, window close, menu events, render tree
   store/workspaceStore.ts — zustand store: all state + actions
   components/
-    Pane.tsx       — chrome wrapper: titlebar, focus, drop zones
+    Pane.tsx       — chrome wrapper: titlebar, focus, drop zones (file + pane drag), draggable footer
     TileTree.tsx   — recursive layout renderer
-    EditorPane.tsx — CodeMirror 6 editor
+    EditorPane.tsx — CodeMirror 6 editor, file-changed listener reloads clean buffer
     PreviewPane.tsx— markdown preview: editor>file>empty, file watcher, CRDT read
     TreePane.tsx   — file tree browser
     TerminalPane.tsx — xterm.js terminal via tauri-plugin-pty
@@ -55,7 +55,7 @@ src/
     themes.ts      — ThemeId type, THEMES map (paper/catppuccin/gruvbox/nord)
     fonts.ts       — FontSettings type, listFonts() via Tauri, monospace detection
     tauriFs.ts     — Tauri FS wrappers: listDir, readFile, writeFile, pickFolder, pickFile
-    dropZone.ts    — detectDropZone: center/edge detection for file drag-drop
+    dropZone.ts    — detectDropZone: center/edge detection for file drag-drop and pane drag-drop
     codemirrorTheme.ts — CM6 theme builder from Theme object
 ```
 
@@ -71,6 +71,10 @@ src/
 - V.8: `process:default` capability required for `exit(0)` on window close
 - V.9: Preview auto-relinks: if `target` pane dead but `filePath` matches another editor, use that editor's live content
 - V.10: Watcher loads changed file into CRDT before emitting `file-changed` event
+- V.11: Editor pane reloads buffer from CRDT on `file-changed` event only when `dirty[paneId] === false`
+- V.12: Pane footer drag triggers `startPaneDrag`/`dropPaneOnPane`; drop in half = split, drop in center = swap
+- V.13: `dragend` and `Escape` clear pane drag state (`draggingPaneId`, `paneDropTarget`)
+- V.14: OS menus (File/Edit/View) emit `menu-action` Tauri events; App.tsx dispatches to store actions
 
 ## §K — Keybindings
 
@@ -95,7 +99,7 @@ src/
 | Alt+T | cycle theme |
 | Super+[ / Super+] | prev/next workspace |
 | Super+W | close workspace |
-| Escape | tile floating pane |
+| Escape | tile floating pane / clear pane drag state |
 
 ## §D — Data Shapes
 
@@ -134,6 +138,23 @@ src/
 | `crdt_load_file` | `(path: String, content: String) → Vec<u8>` | loads into yrs Doc |
 | `crdt_get_content` | `(path: String) → String` | reads from yrs Doc |
 
+## §M — OS Menus
+
+Native menu bar (Tauri v2 `Menu` API) emits `menu-action` events:
+
+| menu | item | action |
+|------|------|--------|
+| File | Open Workspace… | `open-workspace` |
+| File | Open File… | `open-file` |
+| File | New File | `new-file` |
+| File | Save | `save` |
+| File | Close Window | (native) |
+| Edit | Undo/Redo/Cut/Copy/Paste | (native) |
+| Edit | Find… | `find` |
+| View | Toggle File Tree | `toggle-tree` |
+| View | Settings… | `toggle-settings` |
+| View | Cycle Theme | `cycle-theme` |
+
 ## §B — Bugs / Known Issues
 
 - B.1: ~~Close window doesn't shut down on Linux/KDE~~ — fixed: added `process:default` capability, use `exit(0)` not `destroy()`
@@ -141,6 +162,7 @@ src/
 - B.3: ~~Preview render effect bailed on `!targetExists`, never rendering fileContent~~ — fixed: removed guard, renders `content` always
 - B.4: Watcher thread lives for process lifetime (no unwatch on pane close) — acceptable for now, low overhead
 - B.5: `apply_update` in CRDT unused — reserved for future collab
+- B.6: ~~Watcher debouncer dropped immediately at function return, file watching never worked~~ — fixed: moved `debouncer` into `spawn_blocking` closure so it lives for thread lifetime
 
 ## §T — Tech Stack
 
